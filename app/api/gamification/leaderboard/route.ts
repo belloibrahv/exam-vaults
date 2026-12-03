@@ -1,48 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
-import { GamificationService } from '@/lib/gamification';
+import { handler, requireUser } from '@/lib/api';
+import { getLeaderboard, type Period } from '@/lib/leaderboard';
 
-export async function GET(request: NextRequest) {
-  try {
-    const session = await getServerSession(authOptions);
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+export const GET = handler(async (request: NextRequest) => {
+  const user = await requireUser();
+  const { searchParams } = new URL(request.url);
+  const p = searchParams.get('period');
+  const period: Period = p === 'week' || p === 'all' ? p : 'month';
+  const limit = Math.min(100, Math.max(1, parseInt(searchParams.get('limit') || '10', 10) || 10));
 
-    const { searchParams } = new URL(request.url);
-    const period = searchParams.get('period') as 'week' | 'month' | 'all' || 'month';
-    const limit = parseInt(searchParams.get('limit') || '10');
+  const full = await getLeaderboard(period, 500);
+  const me = full.find((e) => e.id === user.id) ?? null;
+  const leaderboard = full.slice(0, limit).map((e) => ({
+    rank: e.position,
+    id: e.id,
+    name: e.name,
+    totalXP: e.xp,
+    level: e.level,
+    title: e.rank,
+    currentStreak: e.streak,
+  }));
 
-    const leaderboard = await GamificationService.getLeaderboard(limit, period);
-
-    // Find current user's position if not in top results
-    const currentUserRank = leaderboard.findIndex(entry => entry.id === session.user.id);
-    let currentUserStats = null;
-
-    if (currentUserRank === -1) {
-      // User not in top results, get their stats separately
-      const allUsers = await GamificationService.getLeaderboard(1000, period);
-      const userRank = allUsers.findIndex(entry => entry.id === session.user.id);
-      
-      if (userRank !== -1) {
-        currentUserStats = {
-          ...allUsers[userRank],
-          rank: userRank + 1,
-        };
-      }
-    } else {
-      currentUserStats = leaderboard[currentUserRank];
-    }
-
-    return NextResponse.json({
-      leaderboard,
-      currentUser: currentUserStats,
-      period,
-      totalUsers: leaderboard.length,
-    });
-  } catch (error) {
-    console.error('Error fetching leaderboard:', error);
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
-  }
-}
+  return NextResponse.json({
+    leaderboard,
+    currentUser: me ? { rank: me.position, id: me.id, name: me.name, totalXP: me.xp, level: me.level, title: me.rank, currentStreak: me.streak } : null,
+    period,
+    totalUsers: full.length,
+  });
+});

@@ -4,7 +4,8 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { GamificationService, XP_VALUES } from '@/lib/gamification';
-import { GoalType } from '@prisma/client';
+import { settleCleanDay } from '@/lib/discipline';
+import { GoalType, XpSource } from '@prisma/client';
 
 const submitAnswerSchema = z.object({
   knowledgeCheckId: z.string(),
@@ -63,6 +64,13 @@ export async function POST(request: NextRequest) {
 
     const isCorrect = selectedAnswer === knowledgeCheck.correctAnswer;
 
+    // Only the first correct answer for a check earns XP (prevents re-submission farming)
+    const previousAnswer = await prisma.userKnowledgeCheckAnswer.findUnique({
+      where: { userId_knowledgeCheckId: { userId: session.user.id, knowledgeCheckId } },
+      select: { isCorrect: true },
+    });
+    const firstCorrect = isCorrect && !previousAnswer?.isCorrect;
+
     // Upsert user answer
     const userAnswer = await prisma.userKnowledgeCheckAnswer.upsert({
       where: {
@@ -84,20 +92,26 @@ export async function POST(request: NextRequest) {
     });
 
     // Gamification updates for correct answers
-    if (isCorrect) {
+    if (firstCorrect) {
       await GamificationService.awardXP(
         session.user.id,
         XP_VALUES.QUIZ_CORRECT_ANSWER,
-        'Correct quiz answer'
+        'Correct knowledge check',
+        XpSource.KNOWLEDGE_CHECK,
+        knowledgeCheckId
       );
 
       // Update daily goals
       await GamificationService.updateDailyGoals(session.user.id, GoalType.QUIZZES_COMPLETED, 1);
     }
+    // Any answered check counts as activity for streaks and today's drill mission.
+    await GamificationService.updateStreak(session.user.id);
+    await settleCleanDay(session.user.id);
 
     return NextResponse.json({
       success: true,
       isCorrect,
+      xpAwarded: firstCorrect ? XP_VALUES.QUIZ_CORRECT_ANSWER : 0,
       correctAnswer: knowledgeCheck.correctAnswer,
       explanation: knowledgeCheck.explanation,
       userAnswer,

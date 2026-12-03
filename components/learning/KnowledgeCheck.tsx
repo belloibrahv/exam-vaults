@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useXPNotification } from '@/components/gamification/XPNotification';
+import { refreshMe } from '@/components/shell/useMe';
 
 interface KnowledgeCheckData {
   id: string;
@@ -87,9 +88,10 @@ export default function KnowledgeCheck({ lessonId }: KnowledgeCheckProps) {
         setShowResult(true);
         
         // Show XP notification for correct answers
-        if (result.isCorrect) {
-          showNotification(10, 'Correct answer! +10 XP');
+        if (result.isCorrect && result.xpAwarded > 0) {
+          showNotification(result.xpAwarded, `Correct answer! +${result.xpAwarded} XP`);
         }
+        refreshMe();
         
         // Update local state
         setKnowledgeChecks(prev => prev.map(check => 

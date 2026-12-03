@@ -4,7 +4,8 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { GamificationService, XP_VALUES } from '@/lib/gamification';
-import { GoalType } from '@prisma/client';
+import { settleCleanDay } from '@/lib/discipline';
+import { GoalType, XpSource } from '@prisma/client';
 
 const progressSchema = z.object({
   lessonId: z.string(),
@@ -30,6 +31,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Lesson not found' }, { status: 404 });
     }
 
+    // Read the previous state first so first-time completion is detected correctly
+    const previous = await prisma.userLessonProgress.findUnique({
+      where: { userId_lessonId: { userId: session.user.id, lessonId } },
+      select: { completed: true },
+    });
+    const wasCompleted = previous?.completed ?? false;
+
     // Upsert user lesson progress
     const progress = await prisma.userLessonProgress.upsert({
       where: {
@@ -40,7 +48,8 @@ export async function POST(request: NextRequest) {
       },
       update: {
         completed,
-        completedAt: completed ? new Date() : null,
+        // Keep the original completion date when re-saving a completed lesson
+        ...(completed && wasCompleted ? {} : { completedAt: completed ? new Date() : null }),
       },
       create: {
         userId: session.user.id,
@@ -51,13 +60,17 @@ export async function POST(request: NextRequest) {
     });
 
     // Gamification updates if lesson is being completed for the first time
-    if (completed && !progress.completed) {
+    let xpAwarded = 0;
+    if (completed && !wasCompleted) {
       // Award XP for lesson completion
       await GamificationService.awardXP(
         session.user.id,
         XP_VALUES.LESSON_COMPLETED,
-        `Completed lesson: ${lesson.title}`
+        `Completed lesson: ${lesson.title}`,
+        XpSource.LESSON,
+        lesson.id
       );
+      xpAwarded = XP_VALUES.LESSON_COMPLETED;
 
       // Update daily goals
       await GamificationService.updateDailyGoals(session.user.id, GoalType.LESSONS_COMPLETED, 1);
@@ -65,11 +78,12 @@ export async function POST(request: NextRequest) {
       // Update streak
       await GamificationService.updateStreak(session.user.id);
 
-      // Check for achievements
+      // Check for achievements and the clean-day bonus
       await GamificationService.checkAchievements(session.user.id);
+      await settleCleanDay(session.user.id);
     }
 
-    return NextResponse.json({ success: true, progress });
+    return NextResponse.json({ success: true, progress, xpAwarded });
   } catch (error) {
     console.error('Error updating lesson progress:', error);
     

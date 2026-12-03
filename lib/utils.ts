@@ -80,3 +80,19 @@ export function shuffleArray<T>(array: T[]): T[] {
   }
   return newArray;
 }
+
+const MINOR_WORDS = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
+
+/** "INNOVATING_WITH_DATA" -> "Innovating with Data". Keeps acronyms like AI/IAM upper-case. */
+export function titleCase(raw: string | null | undefined): string {
+  if (!raw) return 'General';
+  const words = raw.replace(/_/g, ' ').trim().split(/\s+/);
+  return words
+    .map((w, i) => {
+      if (/^[A-Z0-9]{2,4}$/.test(w) && w !== w.toLowerCase() && ['AI', 'ML', 'IAM', 'VPC', 'API', 'AWS', 'GCP', 'IT'].includes(w)) return w;
+      const lw = w.toLowerCase();
+      if (i > 0 && MINOR_WORDS.has(lw)) return lw;
+      return lw.charAt(0).toUpperCase() + lw.slice(1);
+    })
+    .join(' ');
+}

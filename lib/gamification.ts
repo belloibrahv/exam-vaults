@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
-import { AchievementCategory, AchievementRarity, GoalType } from '@prisma/client';
+import { GoalType, XpSource } from '@prisma/client';
+import { LEVEL_THRESHOLDS, levelFromXP } from './ranks';
 
 // XP Values for different actions
 export const XP_VALUES = {
@@ -11,56 +12,44 @@ export const XP_VALUES = {
   DAILY_GOAL_COMPLETED: 100,
   STREAK_MILESTONE: 50,
   EXAM_PASSED: 500,
+  EXAM_COMPLETED: 50,
+  EXAM_SCORE_BONUS_PER_10: 10,
+  CHECK_IN: 15,
+  CLEAN_DAY: 40,
 };
 
-// Level thresholds (XP required for each level)
-export const LEVEL_THRESHOLDS = [
-  0,     // Level 1
-  100,   // Level 2
-  300,   // Level 3
-  600,   // Level 4
-  1000,  // Level 5
-  1500,  // Level 6
-  2200,  // Level 7
-  3000,  // Level 8
-  4000,  // Level 9
-  5200,  // Level 10
-];
+export { LEVEL_THRESHOLDS } from './ranks';
 
 export class GamificationService {
-  static async awardXP(userId: string, points: number, reason: string) {
-    // Update user's total XP
-    const user = await prisma.user.update({
-      where: { id: userId },
-      data: {
-        totalXP: {
-          increment: points,
-        },
-      },
-    });
+  static async awardXP(
+    userId: string,
+    points: number,
+    reason: string,
+    source: XpSource = XpSource.OTHER,
+    refId?: string
+  ) {
+    if (points <= 0) {
+      const u = await prisma.user.findUnique({ where: { id: userId }, select: { totalXP: true, level: true } });
+      return { xpAwarded: 0, newLevel: u?.level ?? 1, totalXP: u?.totalXP ?? 0, leveledUp: false };
+    }
 
-    // Check if user leveled up
-    const newLevel = this.calculateLevel(user.totalXP);
-    if (newLevel > user.level) {
-      await prisma.user.update({
-        where: { id: userId },
-        data: { level: newLevel },
-      });
-      
-      // Award level-up achievement
+    const [user] = await prisma.$transaction([
+      prisma.user.update({ where: { id: userId }, data: { totalXP: { increment: points } } }),
+      prisma.xpEvent.create({ data: { userId, amount: points, reason, source, refId } }),
+    ]);
+
+    const newLevel = levelFromXP(user.totalXP);
+    const leveledUp = newLevel > user.level;
+    if (leveledUp) {
+      await prisma.user.update({ where: { id: userId }, data: { level: newLevel } });
       await this.checkAchievements(userId);
     }
 
-    return { xpAwarded: points, newLevel, totalXP: user.totalXP };
+    return { xpAwarded: points, newLevel, totalXP: user.totalXP, leveledUp };
   }
 
   static calculateLevel(totalXP: number): number {
-    for (let i = LEVEL_THRESHOLDS.length - 1; i >= 0; i--) {
-      if (totalXP >= LEVEL_THRESHOLDS[i]) {
-        return i + 1;
-      }
-    }
-    return 1;
+    return levelFromXP(totalXP);
   }
 
   static getXPForNextLevel(currentLevel: number, currentXP: number): number {
@@ -127,7 +116,7 @@ export class GamificationService {
     for (const milestone of streakMilestones) {
       if (streak === milestone) {
         await this.awardAchievement(userId, `streak_${milestone}_days`);
-        await this.awardXP(userId, XP_VALUES.STREAK_MILESTONE, `${milestone} day streak`);
+        await this.awardXP(userId, XP_VALUES.STREAK_MILESTONE, `${milestone} day streak`, XpSource.STREAK);
       }
     }
   }
@@ -163,7 +152,7 @@ export class GamificationService {
 
       // Award XP for the achievement
       if (achievement.xpReward > 0) {
-        await this.awardXP(userId, achievement.xpReward, `Achievement: ${achievement.name}`);
+        await this.awardXP(userId, achievement.xpReward, `Achievement: ${achievement.description}`, XpSource.ACHIEVEMENT, achievement.id);
       }
 
       return userAchievement;
@@ -187,6 +176,8 @@ export class GamificationService {
 
     if (!user) return;
 
+    const passedCerts = new Set(user.examAttempts.map((a) => a.certificationId)).size;
+
     const achievements = [
       // Level achievements
       { name: 'level_5', condition: user.level >= 5 },
@@ -206,8 +197,8 @@ export class GamificationService {
       { name: 'knowledge_keeper', condition: user.notes.length >= 50 },
       
       // Exam achievements
-      { name: 'first_certification', condition: user.examAttempts.length >= 1 },
-      { name: 'certification_expert', condition: user.examAttempts.length >= 3 },
+      { name: 'first_certification', condition: passedCerts >= 1 },
+      { name: 'certification_expert', condition: passedCerts >= 3 },
     ];
 
     for (const { name, condition } of achievements) {
@@ -245,7 +236,7 @@ export class GamificationService {
       });
 
       if (isCompleted && goal.xpEarned === 0) {
-        await this.awardXP(userId, XP_VALUES.DAILY_GOAL_COMPLETED, 'Daily goal completed');
+        await this.awardXP(userId, XP_VALUES.DAILY_GOAL_COMPLETED, 'Daily goal completed', XpSource.GOAL);
       }
 
       return updatedGoal;
@@ -335,7 +326,7 @@ export class GamificationService {
 
     // Award session XP
     if (xpEarned > 0) {
-      await this.awardXP(session.userId, xpEarned, 'Study session completed');
+      await this.awardXP(session.userId, xpEarned, 'Study session completed', XpSource.OTHER, session.id);
     }
 
     // Update daily goals
@@ -414,5 +405,17 @@ export class GamificationService {
       completedLessons: user.lessonProgress.length,
       achievementCount: user.achievements.length,
     }));
+  }
+
+  /** Position of a user on the all-time board without loading every user. */
+  static async getUserRank(userId: string) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, name: true, totalXP: true, level: true, currentStreak: true },
+    });
+    if (!user) return null;
+    const ahead = await prisma.user.count({ where: { role: 'STUDENT', totalXP: { gt: user.totalXP } } });
+    const total = await prisma.user.count({ where: { role: 'STUDENT' } });
+    return { ...user, rank: ahead + 1, total };
   }
 }

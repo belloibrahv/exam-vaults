@@ -26,6 +26,7 @@ import CloudProviderLogo from '@/components/CloudProviderLogo';
 import NotesPanel from '@/components/learning/NotesPanel';
 import KnowledgeCheck from '@/components/learning/KnowledgeCheck';
 import XPNotification, { useXPNotification } from '@/components/gamification/XPNotification';
+import { refreshMe } from '@/components/shell/useMe';
 
 interface LessonViewerProps {
   certification: any;
@@ -124,9 +125,11 @@ export default function LessonViewer({
       });
 
       if (response.ok) {
+        const data = await response.json().catch(() => ({}));
         setIsCompleted(true);
-        // Show XP notification for lesson completion
-        showNotification(50, 'Lesson completed!');
+        if (data.xpAwarded > 0) showNotification(data.xpAwarded, 'Lesson completed!');
+        refreshMe();
+        router.refresh();
       }
     } catch (error) {
       console.error('Failed to mark lesson as completed:', error);

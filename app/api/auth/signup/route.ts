@@ -4,9 +4,9 @@ import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 
 const signupSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
+  email: z.string().trim().toLowerCase().email('Invalid email address'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
 });
 
 export async function POST(req: Request) {
@@ -15,14 +15,14 @@ export async function POST(req: Request) {
     const { name, email, password } = signupSchema.parse(body);
 
     // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
+    const existingUser = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
     });
 
     if (existingUser) {
       return NextResponse.json(
-        { error: 'User with this email already exists' },
-        { status: 400 }
+        { error: 'An account with this email already exists. Try signing in.' },
+        { status: 409 }
       );
     }
 

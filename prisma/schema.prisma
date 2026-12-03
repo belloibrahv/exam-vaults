@@ -31,7 +31,14 @@ model User {
   studySessions  StudySession[]
   achievements   UserAchievement[]
   dailyGoals     DailyGoal[]
-  
+  studyPlan      StudyPlan?
+  checkIns       DailyCheckIn[]
+  shareLinks     ShareLink[]
+  xpEvents       XpEvent[]
+
+  // Public profile
+  headline       String?
+
   // Gamification fields
   totalXP        Int       @default(0)
   currentStreak  Int       @default(0)
@@ -223,8 +230,13 @@ model ExamAttempt {
   
   passed          Boolean  @default(false)
   canRetakeAt     DateTime? // If failed, when they can retake
-  
+  passingScore    Int?      // Pass mark snapshot at the time of the attempt
+  timeLimit       Int?      // Seconds allowed for this attempt
+  questionIds     Json?     // Server-side record of the questions served (for secure grading)
+  xpAwarded       Int       @default(0)
+
   answers         Answer[]
+  shareLinks      ShareLink[]
   
   @@map("exam_attempts")
   @@index([userId])
@@ -549,3 +561,103 @@ enum GoalType {
   NOTES_CREATED
 }
 
+
+// ============================================
+// DISCIPLINE, ACCOUNTABILITY & SHARING
+// ============================================
+
+/// A learner's written commitment: target exam, target date, cadence and pledge.
+model StudyPlan {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  certificationId String?
+  targetDate      DateTime?
+  dailyMinutes    Int       @default(45)
+  studyDays       Json      // Array of weekday numbers (0 = Sunday)
+  motivation      String?   @db.Text // "Why this certification matters to me"
+  pledgedAt       DateTime? // When the learner signed the discipline pledge
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("study_plans")
+}
+
+/// Daily mindset reset: how the learner shows up, and what they commit to today.
+model DailyCheckIn {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  date        DateTime @db.Date
+  mindset     Int      // 1-5 self-rating of focus / readiness
+  energy      Int      // 1-5 self-rating
+  intention   String   @db.Text // Today's single committed outcome
+  reflection  String?  @db.Text // End-of-day: what did I learn / what will I fix
+  xpAwarded   Int      @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, date])
+  @@map("daily_check_ins")
+  @@index([userId, date])
+}
+
+/// Every XP award, so history, charts and audits come from one ledger.
+model XpEvent {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  amount    Int
+  reason    String
+  source    XpSource
+  refId     String?  // Optional id of the lesson, attempt or check-in that earned it
+
+  createdAt DateTime @default(now())
+
+  @@map("xp_events")
+  @@index([userId, createdAt])
+}
+
+/// Public, revocable links that let a learner share a result or their progress.
+model ShareLink {
+  id            String       @id @default(cuid())
+  token         String       @unique
+  userId        String
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type          ShareType
+  examAttemptId String?
+  examAttempt   ExamAttempt? @relation(fields: [examAttemptId], references: [id], onDelete: Cascade)
+
+  views         Int          @default(0)
+  isActive      Boolean      @default(true)
+
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@map("share_links")
+  @@index([userId])
+  @@index([examAttemptId])
+}
+
+enum ShareType {
+  EXAM_RESULT
+  PROGRESS
+}
+
+enum XpSource {
+  LESSON
+  KNOWLEDGE_CHECK
+  EXAM
+  CHECK_IN
+  MISSION
+  STREAK
+  ACHIEVEMENT
+  GOAL
+  OTHER
+}

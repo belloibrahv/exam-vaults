@@ -1,6 +1,55 @@
-# 🎓 Techvaults Multi-Cloud Certification Prep System
+# ExamVaults by Techvaults
 
-A professional exam preparation platform for AWS, Azure, and Google Cloud certifications, built for Techvaults Limited engineers.
+Disciplined, measurable preparation for AWS, Azure and Google Cloud certifications.
+**Clean work. Clean mindset. Clean results.**
+
+## What's in the platform
+
+| Area | What learners get |
+|---|---|
+| **Commitment** (`/dashboard/commitment`) | Target certification and exam date, daily cadence, a written "why", and a signed five-point discipline code. Includes a 30-day mindset journal. |
+| **Daily missions** | Mindset reset → complete a lesson → drill 5 checks or an exam → close the loop with a reflection. All four = a *clean day* bonus. Missions are computed from real activity, so they can't be ticked off by hand. |
+| **Exam Readiness Index** | One honest 0–100 score per certification: practice performance 45%, syllabus coverage 25%, 14-day consistency 15%, knowledge-check accuracy 15%. Includes guidance on what to do next. |
+| **Practice exams** | Server-graded, server-timed, resumable after refresh, keyboard-driven (1–6, ←/→, F), with a flagged/unanswered navigator. A 2-hour review cooldown follows a failed attempt. |
+| **Results** | Score vs pass mark, change since the last attempt, XP earned, a weakest-first domain breakdown, a recovery plan, and a filterable answer review with explanations. |
+| **Ranks & XP** | Ten ranks (Recruit → Vault Master). Every XP award is written to a ledger (`xp_events`). Weekly and monthly leaderboards rank XP earned in that period. |
+| **Sharing** | Revocable public links for a result or overall progress, with 1200×630 social preview images and one-click LinkedIn, X, Facebook, WhatsApp, Telegram, email, native share, or image download. Shared pages never show email addresses. |
+
+## Upgrading an existing database
+
+This release adds tables (`study_plans`, `daily_check_ins`, `xp_events`, `share_links`) and columns on `exam_attempts`.
+The Docker image does **not** apply schema changes, so run this against the target database **before** deploying:
+
+```bash
+npx prisma db push
+npm run db:seed:achievements   # if achievements were never seeded
+```
+
+Attempts that were in progress at upgrade time cannot be graded (they lack the stored question list). Learners simply start a new attempt.
+
+## Architecture notes
+
+- `lib/learner.ts`: a single overview loader shared by the dashboard, the progress page and share cards, so the numbers always agree.
+- `lib/readiness.ts`, `lib/ranks.ts`: pure, client-safe scoring and rank logic.
+- `lib/discipline.ts`: missions, activity calendar and clean-day settlement.
+- `lib/api.ts`: `requireUser()` plus a `handler()` wrapper for consistent JSON errors (zod → 400).
+- `components/ui/*`: the design system (Radix primitives + tokens in `app/globals.css` / `tailwind.config.ts`).
+- `components/shell/AppShell.tsx`: sidebar, top bar (streak, rank, account menu) and mobile drawer.
+
+### New APIs
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/me` | Shell summary: rank, XP, live streak, missions |
+| GET/POST/PATCH | `/api/discipline/checkin` | Mindset reset (POST), reflection (PATCH), history |
+| GET/PUT | `/api/discipline/plan` | Study plan and pledge |
+| GET | `/api/discipline/missions` | Today's missions |
+| GET/POST | `/api/share` | List or create share links |
+| DELETE | `/api/share/[token]` | Revoke a link |
+| GET | `/api/share/[token]/image` | Social preview PNG |
+
+---
+
 
 ## 🚀 Quick Start
 

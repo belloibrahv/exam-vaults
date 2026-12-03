@@ -1,344 +1,390 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import {
-  Award,
-  Clock,
-  CheckCircle,
-  XCircle,
-  TrendingUp,
-  Home,
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  CheckCircle2,
   ChevronDown,
-  ChevronUp,
+  Clock,
+  Flag,
+  Lightbulb,
+  RotateCcw,
+  Share2,
+  Sparkles,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  XCircle,
+  Zap,
 } from 'lucide-react';
-import ExamVaultsLogo from '@/components/ExamVaultsLogo';
-import { formatTime, getScoreColor, getScoreBgColor } from '@/lib/utils';
-import { format } from 'date-fns';
+import CloudProviderLogo from '@/components/CloudProviderLogo';
+import ShareDialog from '@/components/share/ShareDialog';
+import { refreshMe } from '@/components/shell/useMe';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/misc';
+import { Progress, ProgressRing } from '@/components/ui/progress';
+import { cn, formatTime } from '@/lib/utils';
 
-interface ResultsClientProps {
-  examAttempt: {
+interface AnswerView {
+  id: string;
+  isCorrect: boolean;
+  isFlagged: boolean;
+  timeSpent: number | null;
+  selected: string[];
+  question: {
+    text: string;
+    options: { id: string; text: string }[];
+    correct: string[];
+    explanation: string;
+    topic: string;
+  };
+}
+
+interface Props {
+  isOwner: boolean;
+  initialFilter: 'all' | 'incorrect';
+  attempt: {
     id: string;
     score: number;
     passed: boolean;
-    correctAnswers: number;
-    totalQuestions: number;
+    passingScore: number;
+    correct: number;
+    total: number;
     timeSpent: number;
     completedAt: string;
+    canRetakeAt: string | null;
+    xpAwarded: number;
+    previousScore: number | null;
   };
-  answers: Array<{
-    id: string;
-    isCorrect: boolean;
-    selectedAnswers: string[];
-    question: {
-      id: string;
-      question: string;
-      options: Array<{ id: string; text: string }>;
-      correctAnswers: string[];
-      explanation: string;
-      category: string;
-    };
-  }>;
-  categoryStats: Record<string, { correct: number; total: number }>;
-  userRole?: string;
+  certification: { id: string; name: string; code: string; slug: string; providerSlug: string; providerName: string };
+  domains: { name: string; correct: number; total: number; percent: number }[];
+  answers: AnswerView[];
 }
 
-export default function ResultsClient({
-  examAttempt,
-  answers,
-  categoryStats,
-  userRole,
-}: ResultsClientProps) {
-  const [expandedQuestions, setExpandedQuestions] = useState<Set<string>>(new Set());
+type Filter = 'all' | 'incorrect' | 'flagged' | 'correct';
+const LETTERS = 'ABCDEFGH';
 
-  const toggleQuestion = (questionId: string) => {
-    const newExpanded = new Set(expandedQuestions);
-    if (newExpanded.has(questionId)) {
-      newExpanded.delete(questionId);
-    } else {
-      newExpanded.add(questionId);
-    }
-    setExpandedQuestions(newExpanded);
-  };
+export default function ResultsClient({ isOwner, initialFilter, attempt, certification, domains, answers }: Props) {
+  const [filter, setFilter] = useState<Filter>(initialFilter);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-  const score = Math.round(examAttempt.score);
+  useEffect(() => {
+    refreshMe(); // XP and streak just changed
+  }, []);
+
+  const incorrect = answers.filter((a) => !a.isCorrect);
+  const flagged = answers.filter((a) => a.isFlagged);
+  const visible = useMemo(
+    () =>
+      answers
+        .map((a, i) => ({ a, n: i + 1 }))
+        .filter(({ a }) =>
+          filter === 'all' ? true : filter === 'incorrect' ? !a.isCorrect : filter === 'flagged' ? a.isFlagged : a.isCorrect
+        ),
+    [answers, filter]
+  );
+
+  const gap = attempt.score - attempt.passingScore;
+  const delta = attempt.previousScore !== null ? attempt.score - attempt.previousScore : null;
+  const weakest = domains.filter((d) => d.percent < attempt.passingScore).slice(0, 3);
+  const avgPerQ = attempt.total ? Math.round(attempt.timeSpent / attempt.total) : 0;
+  const retakeLocked = attempt.canRetakeAt ? new Date(attempt.canRetakeAt) > new Date() : false;
+
+  const shareMessage = attempt.passed
+    ? `I just passed the ${certification.name} (${certification.code}) practice exam with ${attempt.score}% on ExamVaults. Discipline pays off.`
+    : `Scored ${attempt.score}% on my ${certification.name} (${certification.code}) practice exam. Reviewing every miss and going again.`;
+
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-techvaults-gray-50 via-white to-techvaults-gray-100">
-      {/* Header */}
-      <header className="border-b border-techvaults-gray-200 bg-white/80 backdrop-blur-sm">
-        <div className="container mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Link href={userRole === 'ADMIN' ? '/admin' : '/dashboard'} className="flex items-center hover:opacity-95 transition-opacity">
-              <ExamVaultsLogo size={36} variant="full" />
-            </Link>
-            <div className="hidden sm:block border-l border-techvaults-gray-200 pl-4">
-              <h1 className="text-lg font-bold text-techvaults-black">Exam Results</h1>
-              <p className="text-xs text-techvaults-gray-600">
-                {format(new Date(examAttempt.completedAt), 'MMM dd, yyyy • h:mm a')}
-              </p>
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <Button asChild variant="ghost" size="sm" className="-ml-2">
+          <Link href="/dashboard/exams">
+            <ArrowLeft /> Practice exams
+          </Link>
+        </Button>
+        <span className="text-xs text-ink-muted">
+          {new Date(attempt.completedAt).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}
+        </span>
+      </div>
+
+      {/* Hero */}
+      <Card className="overflow-hidden">
+        <div className={cn('h-1', attempt.passed ? 'bg-success' : 'bg-brand')} />
+        <div className="grid gap-8 p-6 sm:p-8 lg:grid-cols-[auto,1fr,auto] lg:items-center">
+          <ProgressRing value={attempt.score} size={176} stroke={13} tone={attempt.passed ? 'success' : 'brand'} label="Score" className="mx-auto">
+            <span className="text-[44px] font-semibold leading-none tracking-tight tabular">{attempt.score}%</span>
+            <span className="mt-1.5 text-xs text-ink-muted">Pass mark {attempt.passingScore}%</span>
+          </ProgressRing>
+
+          <div className="text-center lg:text-left">
+            <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-start">
+              <Badge tone={attempt.passed ? 'success' : 'danger'}>
+                {attempt.passed ? <CheckCircle2 /> : <XCircle />}
+                {attempt.passed ? 'Passed' : 'Not yet'}
+              </Badge>
+              {delta !== null && delta !== 0 && (
+                <Badge tone={delta > 0 ? 'success' : 'warning'}>
+                  {delta > 0 ? <TrendingUp /> : <TrendingDown />}
+                  {delta > 0 ? '+' : ''}
+                  {delta} pts vs last attempt
+                </Badge>
+              )}
+              {attempt.xpAwarded > 0 && (
+                <Badge tone="brand">
+                  <Zap /> +{attempt.xpAwarded} XP
+                </Badge>
+              )}
             </div>
-          </div>
-          <Link
-            href={userRole === 'ADMIN' ? '/admin' : '/dashboard'}
-            className="flex items-center gap-2 px-4 py-2 text-techvaults-gray-700 hover:text-techvaults-red transition-colors"
-          >
-            <Home className="w-5 h-5" />
-            {userRole === 'ADMIN' ? 'Admin Panel' : 'Dashboard'}
-          </Link>
-        </div>
-      </header>
-
-      <div className="container mx-auto px-4 py-8">
-        {/* Score Card */}
-        <div
-          className={`rounded-2xl shadow-2xl p-12 mb-8 text-center ${
-            examAttempt.passed
-              ? 'bg-gradient-to-br from-green-500 to-green-600'
-              : 'bg-gradient-to-br from-red-500 to-red-600'
-          }`}
-        >
-          <div className="max-w-2xl mx-auto">
-            {examAttempt.passed ? (
-              <CheckCircle className="w-20 h-20 text-white mx-auto mb-4" />
-            ) : (
-              <XCircle className="w-20 h-20 text-white mx-auto mb-4" />
-            )}
-            <h2 className="text-4xl font-bold text-white mb-2">
-              {examAttempt.passed ? 'Congratulations!' : 'Keep Practicing'}
-            </h2>
-            <p className="text-xl text-white/90 mb-6">
-              {examAttempt.passed
-                ? 'You passed the practice exam!'
-                : 'You need 70% to pass. Review the explanations below and try again.'}
+            <div className="mt-3 flex items-center justify-center gap-2 text-sm text-ink-muted lg:justify-start">
+              <CloudProviderLogo provider={certification.providerSlug} size={16} />
+              {certification.providerName} · {certification.code}
+            </div>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{certification.name}</h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-ink-secondary">
+              {attempt.passed
+                ? gap >= 10
+                  ? 'Clean result with a comfortable margin. Lock it in with a light daily review, then book the real exam.'
+                  : 'You passed, but the margin is thin. One more strong attempt will give you the buffer you need on exam day.'
+                : `You were ${Math.abs(gap)} points short. That gap is specific and fixable. Follow the plan below.`}
             </p>
-            <div className="text-7xl font-bold text-white mb-4">{score}%</div>
-            <p className="text-lg text-white/90">
-              {examAttempt.correctAnswers} out of {examAttempt.totalQuestions} questions correct
-            </p>
+            <dl className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-5 text-left">
+              <Metric label="Correct" value={`${attempt.correct}/${attempt.total}`} />
+              <Metric label="Time taken" value={formatTime(attempt.timeSpent)} />
+              <Metric label="Avg / question" value={`${avgPerQ}s`} />
+            </dl>
           </div>
-        </div>
 
-        {/* Stats Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          <StatCard
-            icon={<Award className="w-6 h-6 text-techvaults-red" />}
-            label="Score"
-            value={`${score}%`}
-            bgColor="bg-red-50"
-          />
-          <StatCard
-            icon={<CheckCircle className="w-6 h-6 text-green-600" />}
-            label="Correct Answers"
-            value={`${examAttempt.correctAnswers}/${examAttempt.totalQuestions}`}
-            bgColor="bg-green-50"
-          />
-          <StatCard
-            icon={<Clock className="w-6 h-6 text-blue-600" />}
-            label="Time Spent"
-            value={formatTime(examAttempt.timeSpent)}
-            bgColor="bg-blue-50"
-          />
-        </div>
-
-        {/* Category Breakdown */}
-        <div className="bg-white rounded-2xl shadow-xl p-8 border border-techvaults-gray-200 mb-8">
-          <h3 className="text-2xl font-bold text-techvaults-black mb-6 flex items-center gap-2">
-            <TrendingUp className="w-6 h-6 text-techvaults-red" />
-            Performance by Category
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {Object.entries(categoryStats).map(([category, stats]) => {
-              const percentage = Math.round((stats.correct / stats.total) * 100);
-              return (
-                <div key={category} className="p-4 border border-techvaults-gray-200 rounded-lg">
-                  <div className="flex items-center justify-between mb-2">
-                    <h4 className="font-semibold text-techvaults-black">
-                      {category.replace(/_/g, ' ')}
-                    </h4>
-                    <span className={`font-bold ${getScoreColor(percentage)}`}>
-                      {percentage}%
-                    </span>
-                  </div>
-                  <div className="w-full bg-techvaults-gray-200 rounded-full h-2 mb-2">
-                    <div
-                      className={`h-2 rounded-full ${
-                        percentage >= 70 ? 'bg-green-500' : 'bg-techvaults-red'
-                      }`}
-                      style={{ width: `${percentage}%` }}
-                    />
-                  </div>
-                  <p className="text-sm text-techvaults-gray-600">
-                    {stats.correct} of {stats.total} correct
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Question Review */}
-        <div className="bg-white rounded-2xl shadow-xl p-8 border border-techvaults-gray-200">
-          <h3 className="text-2xl font-bold text-techvaults-black mb-6">
-            Question Review
-          </h3>
-          <div className="space-y-4">
-            {answers.map((answer, index) => {
-              const isExpanded = expandedQuestions.has(answer.question.id);
-              return (
-                <div
-                  key={answer.id}
-                  className={`border-2 rounded-lg overflow-hidden transition-all ${
-                    answer.isCorrect
-                      ? 'border-green-200 bg-green-50/30'
-                      : 'border-red-200 bg-red-50/30'
-                  }`}
-                >
-                  <button
-                    onClick={() => toggleQuestion(answer.question.id)}
-                    className="w-full p-4 flex items-center justify-between hover:bg-white/50 transition-colors"
-                  >
-                    <div className="flex items-center gap-3">
-                      {answer.isCorrect ? (
-                        <CheckCircle className="w-6 h-6 text-green-600 flex-shrink-0" />
-                      ) : (
-                        <XCircle className="w-6 h-6 text-red-600 flex-shrink-0" />
-                      )}
-                      <div className="text-left">
-                        <span className="font-semibold text-techvaults-gray-700 mr-2">
-                          Question {index + 1}
-                        </span>
-                        <span className="text-techvaults-gray-900">
-                          {answer.question.question}
-                        </span>
-                      </div>
-                    </div>
-                    {isExpanded ? (
-                      <ChevronUp className="w-5 h-5 text-techvaults-gray-600 flex-shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-5 h-5 text-techvaults-gray-600 flex-shrink-0" />
-                    )}
-                  </button>
-
-                  {isExpanded && (
-                    <div className="p-4 pt-0 border-t border-techvaults-gray-200 bg-white">
-                      <div className="space-y-3 mb-4">
-                        {answer.question.options.map((option) => {
-                          const isSelected = answer.selectedAnswers.includes(option.id);
-                          const isCorrect = answer.question.correctAnswers.includes(option.id);
-
-                          return (
-                            <div
-                              key={option.id}
-                              className={`p-3 rounded-lg border-2 ${
-                                isCorrect
-                                  ? 'border-green-500 bg-green-50'
-                                  : isSelected
-                                  ? 'border-red-500 bg-red-50'
-                                  : 'border-techvaults-gray-200 bg-white'
-                              }`}
-                            >
-                              <div className="flex items-start gap-2">
-                                {isCorrect && (
-                                  <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                                )}
-                                {isSelected && !isCorrect && (
-                                  <XCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
-                                )}
-                                <div>
-                                  <span className="font-semibold text-techvaults-gray-700 mr-2">
-                                    {option.id.toUpperCase()}.
-                                  </span>
-                                  <span className="text-techvaults-gray-900">{option.text}</span>
-                                  {isCorrect && (
-                                    <span className="ml-2 text-xs font-semibold text-green-600">
-                                      (Correct Answer)
-                                    </span>
-                                  )}
-                                  {isSelected && !isCorrect && (
-                                    <span className="ml-2 text-xs font-semibold text-red-600">
-                                      (Your Answer)
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                        <p className="text-sm font-semibold text-blue-900 mb-2">Explanation:</p>
-                        <p className="text-sm text-blue-800">{answer.question.explanation}</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="mt-8 flex flex-col sm:flex-row gap-4 justify-center">
-          <Link
-            href={userRole === 'ADMIN' ? '/admin' : '/dashboard'}
-            className="inline-flex items-center justify-center gap-2 px-8 py-4 bg-white text-techvaults-black border-2 border-techvaults-gray-300 rounded-lg font-semibold hover:border-techvaults-red transition-all"
-          >
-            <Home className="w-5 h-5" />
-            {userRole === 'ADMIN' ? 'Back to Admin Panel' : 'Back to Dashboard'}
-          </Link>
-          {userRole !== 'ADMIN' && !examAttempt.passed && (
-            <Link
-              href="/exam/start"
-              className="inline-flex items-center justify-center gap-2 px-8 py-4 bg-techvaults-red text-white rounded-lg font-semibold hover:bg-red-700 transition-all"
-            >
-              Try Again
-            </Link>
+          {isOwner && (
+            <div className="flex flex-col gap-2 sm:flex-row lg:flex-col">
+              <ShareDialog
+                type="EXAM_RESULT"
+                examAttemptId={attempt.id}
+                message={shareMessage}
+                trigger={
+                  <Button size="lg">
+                    <Share2 /> Share result
+                  </Button>
+                }
+              />
+              {retakeLocked ? (
+                <Button size="lg" variant="secondary" disabled>
+                  <Clock /> Retake after cooldown
+                </Button>
+              ) : (
+                <Button asChild size="lg" variant="secondary">
+                  <Link href={`/exam/start?certificationId=${certification.id}`}>
+                    <RotateCcw /> Retake exam
+                  </Link>
+                </Button>
+              )}
+            </div>
           )}
         </div>
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-5 [&>*]:min-w-0">
+        {/* Plan */}
+        <Card className="lg:col-span-2">
+          <CardHeader
+            icon={attempt.passed ? <Sparkles /> : <Target />}
+            title={attempt.passed ? 'Lock it in' : 'Own it: your recovery plan'}
+            description={attempt.passed ? 'Keep the standard until exam day.' : 'Three steps, in order. No shortcuts.'}
+          />
+          <CardBody>
+            <ol className="space-y-4">
+              {(attempt.passed
+                ? [
+                    { t: 'Review the misses anyway', d: `${incorrect.length} question${incorrect.length === 1 ? '' : 's'} still have something to teach you.` },
+                    { t: 'Stay sharp daily', d: 'Keep your streak with short lessons and knowledge checks.' },
+                    { t: 'Book the real exam', d: 'Schedule it while the material is fresh, ideally within 2 weeks.' },
+                  ]
+                : [
+                    { t: `Review all ${incorrect.length} missed questions`, d: 'Read each explanation until you can say why the right answer is right.' },
+                    {
+                      t: weakest.length ? `Drill ${weakest[0].name}` : 'Revisit the learning path',
+                      d: weakest.length ? `Your weakest area at ${weakest[0].percent}%. Re-read those lessons.` : 'Re-read the modules where you hesitated.',
+                    },
+                    { t: 'Retake after the cooldown', d: 'Come back rested and reviewed. Aim for pass mark + 10.' },
+                  ]
+              ).map((s, i) => (
+                <li key={s.t} className="flex gap-3">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-2xs font-semibold text-white">{i + 1}</span>
+                  <div>
+                    <p className="text-sm font-medium text-ink">{s.t}</p>
+                    <p className="mt-0.5 text-sm text-ink-muted">{s.d}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div className="mt-6 flex flex-wrap gap-2">
+              {incorrect.length > 0 && (
+                <Button size="sm" variant="dark" onClick={() => setFilter('incorrect')}>
+                  Review misses
+                </Button>
+              )}
+              <Button asChild size="sm" variant="secondary">
+                <Link href={`/dashboard/learning/${certification.slug}`}>
+                  <BookOpen /> Study material
+                </Link>
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+
+        {/* Domains */}
+        <Card className="lg:col-span-3">
+          <CardHeader title="Performance by domain" description="Weakest first. Anything under the pass mark needs attention." />
+          <CardBody className="space-y-4">
+            {domains.map((d) => {
+              const tone = d.percent >= attempt.passingScore + 10 ? 'success' : d.percent >= attempt.passingScore ? 'info' : d.percent >= attempt.passingScore - 15 ? 'warning' : 'danger';
+              return (
+                <div key={d.name}>
+                  <div className="mb-1.5 flex items-center justify-between gap-4 text-sm">
+                    <span className="truncate font-medium text-ink">{d.name}</span>
+                    <span className="shrink-0 text-ink-muted tabular">
+                      {d.correct}/{d.total} · <span className="font-semibold text-ink">{d.percent}%</span>
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <Progress value={d.percent} tone={tone} />
+                    <span className="absolute top-[-3px] h-[14px] w-px bg-ink/40" style={{ left: `${attempt.passingScore}%` }} aria-hidden />
+                  </div>
+                </div>
+              );
+            })}
+            <p className="flex items-center gap-1.5 pt-1 text-xs text-ink-muted">
+              <span className="inline-block h-3 w-px bg-ink/40" /> Pass mark ({attempt.passingScore}%)
+            </p>
+          </CardBody>
+        </Card>
       </div>
-      {/* Footer */}
-      <footer className="border-t border-techvaults-gray-200 bg-white mt-16 py-8">
-        <div className="container mx-auto px-4 max-w-5xl flex flex-col sm:flex-row items-center justify-between gap-4 text-techvaults-gray-600">
-          <p className="text-xs">
-            © 2026 ExamVaults. All rights reserved.
-          </p>
-          <div className="flex items-center gap-2">
-            <span className="text-xs">Built by</span>
-            <Image
-              src="/images/logo.png"
-              alt="Techvaults"
-              width={90}
-              height={24}
-              className="h-5 w-auto opacity-75 hover:opacity-100 transition-opacity"
-            />
+
+      {/* Review */}
+      <Card>
+        <div className="flex flex-col gap-4 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div>
+            <h2 className="t-heading">Answer review</h2>
+            <p className="text-sm text-ink-muted">Every miss is a lesson. Read the explanation, not just the answer.</p>
+          </div>
+          <div className="flex gap-1 rounded-lg bg-surface-muted p-1 text-xs">
+            {(
+              [
+                ['all', `All ${answers.length}`],
+                ['incorrect', `Incorrect ${incorrect.length}`],
+                ['flagged', `Flagged ${flagged.length}`],
+                ['correct', `Correct ${attempt.correct}`],
+              ] as [Filter, string][]
+            ).map(([f, label]) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={cn('rounded-md px-3 py-1.5 font-medium transition-colors', filter === f ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink')}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
-      </footer>
+        <ul className="divide-y divide-line">
+          {visible.map(({ a, n }) => {
+            const open = expanded.has(a.id) || filter === 'incorrect';
+            return (
+              <li key={a.id}>
+                <button onClick={() => toggle(a.id)} className="flex w-full items-start gap-4 px-5 py-4 text-left transition-colors hover:bg-surface-muted/50 sm:px-6" aria-expanded={open}>
+                  <span className={cn('mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full', a.isCorrect ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger')}>
+                    {a.isCorrect ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                      <span className="font-medium tabular">Q{n}</span>
+                      <span>·</span>
+                      <span>{a.question.topic}</span>
+                      {a.isFlagged && (
+                        <Badge tone="warning" size="sm">
+                          <Flag /> Flagged
+                        </Badge>
+                      )}
+                      {a.selected.length === 0 && (
+                        <Badge tone="neutral" size="sm">
+                          Unanswered
+                        </Badge>
+                      )}
+                    </div>
+                    <p className={cn('text-sm leading-6 text-ink', !open && 'line-clamp-2')}>{a.question.text}</p>
+                  </div>
+                  <ChevronDown className={cn('mt-1 h-4 w-4 shrink-0 text-ink-muted transition-transform', open && 'rotate-180')} />
+                </button>
+                {open && (
+                  <div className="space-y-4 px-5 pb-5 sm:pl-16 sm:pr-6">
+                    <div className="space-y-2">
+                      {a.question.options.map((o, i) => {
+                        const isCorrect = a.question.correct.includes(o.id);
+                        const isChosen = a.selected.includes(o.id);
+                        return (
+                          <div
+                            key={o.id}
+                            className={cn(
+                              'flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm',
+                              isCorrect ? 'border-success/30 bg-success-soft' : isChosen ? 'border-danger/30 bg-danger-soft' : 'border-line'
+                            )}
+                          >
+                            <span className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded text-2xs font-semibold', isCorrect ? 'bg-success text-white' : isChosen ? 'bg-danger text-white' : 'bg-surface-muted text-ink-muted')}>
+                              {LETTERS[i]}
+                            </span>
+                            <span className="flex-1 text-ink">{o.text}</span>
+                            {isCorrect && <span className="shrink-0 text-xs font-medium text-success">Correct answer</span>}
+                            {isChosen && !isCorrect && <span className="shrink-0 text-xs font-medium text-danger">Your answer</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {a.question.explanation && (
+                      <div className="flex gap-3 rounded-lg bg-info-soft p-4">
+                        <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-info" />
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-info">Why</p>
+                          <p className="mt-1 whitespace-pre-line text-sm leading-6 text-ink-secondary">{a.question.explanation}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {visible.length === 0 && <EmptyState icon={<CheckCircle2 />} title="Nothing to show" description="No questions match this filter." />}
+      </Card>
+
+      <div className="flex justify-center pb-4">
+        <Button asChild variant="ghost">
+          <Link href="/dashboard">
+            Back to overview <ArrowUpRight />
+          </Link>
+        </Button>
+      </div>
     </div>
   );
 }
 
-function StatCard({
-  icon,
-  label,
-  value,
-  bgColor,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  bgColor: string;
-}) {
+function Metric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="bg-white rounded-xl p-6 border border-techvaults-gray-200 shadow-lg">
-      <div className={`w-12 h-12 ${bgColor} rounded-lg flex items-center justify-center mb-4`}>
-        {icon}
-      </div>
-      <p className="text-sm text-techvaults-gray-600 mb-1">{label}</p>
-      <p className="text-3xl font-bold text-techvaults-black">{value}</p>
+    <div>
+      <dt className="text-xs text-ink-muted">{label}</dt>
+      <dd className="mt-0.5 text-lg font-semibold text-ink tabular">{value}</dd>
     </div>
   );
 }
