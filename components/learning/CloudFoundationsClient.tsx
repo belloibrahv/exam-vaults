@@ -1,22 +1,24 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
 import {
+  ArrowRight,
   Award,
   BookOpen,
   Brain,
-  CheckCircle,
-  ChevronRight,
+  CheckCircle2,
   Clock,
-  Image,
+  ExternalLink,
   Layers,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
+  RotateCcw,
   Target,
   XCircle,
 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { Progress, ProgressRing } from '@/components/ui/progress';
+import { cn } from '@/lib/utils';
 import {
   FOUNDATION_LEVELS,
   FoundationTopic,
@@ -67,340 +69,328 @@ export default function CloudFoundationsClient() {
   const [progress, setProgress] = useState<ProgressMap>(getDefaultProgress);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
+  const [levelledUp, setLevelledUp] = useState(false);
 
   const activeTopic = cloudFoundationTopics.find((topic) => topic.slug === activeSlug) ?? cloudFoundationTopics[0];
   const activeProgress = progress[activeTopic.slug] ?? { level: 1, bestScore: 0, attempts: 0 };
-  const quizQuestions = useMemo(
-    () => selectQuestions(activeTopic, activeProgress.level),
-    [activeTopic, activeProgress.level]
-  );
+
+  // The quiz is fixed at the level it started on, so a level-up does not wipe the results on screen.
+  const [quizLevel, setQuizLevel] = useState(activeProgress.level);
+  const quizQuestions = useMemo(() => selectQuestions(activeTopic, quizLevel), [activeTopic, quizLevel]);
 
   const answeredCount = quizQuestions.filter((question) => answers[question.id]).length;
   const correctCount = quizQuestions.filter((question) => answers[question.id] === question.correctAnswer).length;
   const score = quizQuestions.length > 0 ? Math.round((correctCount / quizQuestions.length) * 100) : 0;
+  const maxLevel = FOUNDATION_LEVELS.length;
+  // Mastery starts at 0%: level 1 means nothing has been earned yet.
   const overallMastery = Math.round(
-    Object.values(progress).reduce((total, item) => total + item.level, 0) /
-      (cloudFoundationTopics.length * FOUNDATION_LEVELS.length) *
-      100
+    (Object.values(progress).reduce((total, item) => total + (item.level - 1), 0) / (cloudFoundationTopics.length * (maxLevel - 1))) * 100
   );
 
   useEffect(() => {
     try {
       const stored = window.localStorage.getItem(STORAGE_KEY);
       if (stored) {
-        setProgress({ ...getDefaultProgress(), ...JSON.parse(stored) });
+        const loaded = { ...getDefaultProgress(), ...JSON.parse(stored) };
+        setProgress(loaded);
+        setQuizLevel(loaded[cloudFoundationTopics[0].slug]?.level ?? 1);
       }
     } catch (error) {
       console.error('Unable to load cloud foundations progress', error);
     }
   }, []);
 
-  useEffect(() => {
+  const startRound = (slug: string, level: number) => {
     setAnswers({});
     setSubmitted(false);
-  }, [activeSlug, activeProgress.level]);
+    setLevelledUp(false);
+    setQuizLevel(level);
+    if (slug !== activeSlug) setActiveSlug(slug);
+  };
 
-  const persistProgress = (nextProgress: ProgressMap) => {
-    setProgress(nextProgress);
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProgress));
+  const selectTopic = (slug: string) => {
+    startRound(slug, progress[slug]?.level ?? 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const submitQuiz = () => {
     if (answeredCount !== quizQuestions.length) return;
-
-    const nextLevel =
-      score >= 90
-        ? Math.min(activeProgress.level + 1, FOUNDATION_LEVELS.length)
-        : activeProgress.level;
-
-    persistProgress({
+    const nextLevel = score >= 90 ? Math.min(activeProgress.level + 1, maxLevel) : activeProgress.level;
+    const next = {
       ...progress,
       [activeTopic.slug]: {
         level: nextLevel,
         bestScore: Math.max(activeProgress.bestScore, score),
         attempts: activeProgress.attempts + 1,
       },
-    });
+    };
+    setProgress(next);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* storage full or disabled: progress still applies for this session */
+    }
+    setLevelledUp(nextLevel > activeProgress.level);
     setSubmitted(true);
   };
 
-  const resetQuiz = () => {
-    setAnswers({});
-    setSubmitted(false);
-  };
-
   return (
-    <div className="space-y-8">
-      <section className="bg-white border border-gray-200 rounded-lg p-6">
-        <div className="grid gap-6 lg:grid-cols-[1.4fr_0.6fr]">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-medium text-techvaults-red mb-3">
-              <Sparkles className="w-4 h-4" />
-              Cloud Foundations
-            </div>
-            <h1 className="text-3xl font-bold text-gray-950 mb-3">
-              Learn the concepts behind every cloud certification
-            </h1>
-            <p className="text-gray-600 max-w-3xl">
-              This track teaches the background knowledge learners need while they continue certification prep:
-              definitions, diagrams, provider-neutral mental models, and adaptive quizzes that start at 10 questions
-              and grow as mastery improves.
+    <div className="space-y-6">
+      {/* Hero */}
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-3xl">
+            <p className="t-overline">Provider-neutral track</p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-[28px]">Cloud Foundations</h1>
+            <p className="mt-2 text-sm text-ink-muted sm:text-[15px]">
+              The concepts every cloud certification assumes you already know. Read the key ideas, then prove it: quizzes start at 10
+              questions and grow as your mastery level rises.
             </p>
           </div>
-
-          <div className="bg-gray-950 text-white rounded-lg p-5">
-            <div className="flex items-center justify-between mb-4">
-              <span className="text-sm text-gray-300">Overall mastery</span>
-              <Award className="w-5 h-5 text-yellow-300" />
-            </div>
-            <div className="text-4xl font-bold mb-3">{overallMastery}%</div>
-            <div className="h-2 bg-white/20 rounded-full overflow-hidden">
-              <motion.div
-                className="h-full bg-yellow-300"
-                initial={{ width: 0 }}
-                animate={{ width: `${overallMastery}%` }}
-              />
+          <div className="flex items-center gap-4 rounded-xl border border-line bg-surface-muted/50 p-4">
+            <ProgressRing value={overallMastery} size={72} stroke={7} tone={overallMastery === 100 ? 'success' : 'brand'} label="Overall mastery">
+              <span className="text-base font-semibold tabular text-ink">{overallMastery}%</span>
+            </ProgressRing>
+            <div>
+              <p className="text-sm font-semibold text-ink">Overall mastery</p>
+              <p className="text-xs text-ink-muted">
+                {cloudFoundationTopics.length} topics · {maxLevel} levels each
+              </p>
             </div>
           </div>
         </div>
-      </section>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
-        <aside className="space-y-3">
+        {/* Topic list */}
+        <nav className="space-y-2 lg:sticky lg:top-24 lg:self-start" aria-label="Topics">
           {cloudFoundationTopics.map((topic) => {
-            const itemProgress = progress[topic.slug] ?? { level: 1, bestScore: 0, attempts: 0 };
+            const p = progress[topic.slug] ?? { level: 1, bestScore: 0, attempts: 0 };
             const isActive = topic.slug === activeTopic.slug;
-
             return (
               <button
                 key={topic.slug}
-                onClick={() => setActiveSlug(topic.slug)}
-                className={`w-full text-left rounded-lg border p-4 transition-colors ${
-                  isActive
-                    ? 'border-techvaults-red bg-red-50'
-                    : 'border-gray-200 bg-white hover:border-gray-300'
-                }`}
+                onClick={() => selectTopic(topic.slug)}
+                aria-current={isActive ? 'true' : undefined}
+                className={cn(
+                  'w-full rounded-xl border p-4 text-left transition-colors',
+                  isActive ? 'border-ink bg-surface shadow-card' : 'border-line bg-surface hover:border-line-strong'
+                )}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="font-semibold text-gray-950">{topic.title}</h2>
-                    <p className="text-xs text-gray-600 mt-1">
-                      {getLevelLabel(itemProgress.level)} - Best {itemProgress.bestScore}%
-                    </p>
-                  </div>
-                  <ChevronRight className={`w-4 h-4 mt-1 ${isActive ? 'text-techvaults-red' : 'text-gray-400'}`} />
+                  <p className="text-sm font-semibold text-ink">{topic.title}</p>
+                  {p.level === maxLevel && <Award className="h-4 w-4 shrink-0 text-success" />}
                 </div>
+                <p className="mt-1 text-xs text-ink-muted">
+                  {getLevelLabel(p.level)} · Best {p.bestScore}%
+                </p>
+                <Progress value={((p.level - 1) / (maxLevel - 1)) * 100} size="sm" tone={p.level === maxLevel ? 'success' : 'brand'} className="mt-3" label={`${topic.title} mastery`} />
               </button>
             );
           })}
-        </aside>
+        </nav>
 
-        <main className="space-y-6">
-          <section className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-            <div className="p-6 border-b border-gray-200">
-              <div className="flex flex-wrap items-center gap-3 text-sm text-gray-600 mb-3">
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="w-4 h-4" />
-                  {activeTopic.estimatedMinutes} min
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Brain className="w-4 h-4" />
-                  {getLevelLabel(activeProgress.level)}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Target className="w-4 h-4" />
-                  {quizQuestions.length} question quiz
-                </span>
+        <div className="min-w-0 space-y-6">
+          {/* Lesson */}
+          <Card className="overflow-hidden">
+            <div className="border-b border-line px-5 py-5 sm:px-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge size="sm">
+                  <Clock /> {activeTopic.estimatedMinutes} min
+                </Badge>
+                <Badge size="sm">
+                  <Brain /> {getLevelLabel(activeProgress.level)}
+                </Badge>
+                <Badge size="sm">
+                  <Target /> {quizQuestions.length}-question quiz
+                </Badge>
               </div>
-              <h2 className="text-2xl font-bold text-gray-950 mb-2">{activeTopic.title}</h2>
-              <p className="text-gray-600">{activeTopic.summary}</p>
+              <h2 className="mt-3 text-xl font-semibold tracking-tight">{activeTopic.title}</h2>
+              <p className="mt-1 text-sm text-ink-muted">{activeTopic.summary}</p>
             </div>
 
-            <div className="grid lg:grid-cols-[1fr_320px]">
-              <div className="p-6 space-y-6">
+            <div className="grid lg:grid-cols-[1fr_300px]">
+              <div className="space-y-6 px-5 py-6 sm:px-6">
                 <div>
-                  <h3 className="flex items-center gap-2 text-lg font-semibold text-gray-950 mb-3">
-                    <BookOpen className="w-5 h-5 text-techvaults-red" />
-                    Key Ideas
+                  <h3 className="flex items-center gap-2 t-heading">
+                    <BookOpen className="h-4 w-4 text-brand" /> Key ideas
                   </h3>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <ul className="mt-3 grid gap-2 sm:grid-cols-2">
                     {activeTopic.keyIdeas.map((idea) => (
-                      <div key={idea} className="rounded-lg border border-gray-200 p-4 text-sm text-gray-700">
+                      <li key={idea} className="rounded-lg border border-line bg-surface-muted/40 p-3 text-sm leading-6 text-ink-secondary">
                         {idea}
-                      </div>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
-
-                <div className="space-y-5">
+                <div className="prose-ev">
                   {activeTopic.deepDive.map((section) => (
-                    <article key={section.heading}>
-                      <h3 className="text-lg font-semibold text-gray-950 mb-2">{section.heading}</h3>
-                      <p className="text-gray-700 leading-relaxed">{section.body}</p>
-                    </article>
+                    <section key={section.heading}>
+                      <h3>{section.heading}</h3>
+                      <p>{section.body}</p>
+                    </section>
                   ))}
                 </div>
               </div>
 
-              <div className="border-t lg:border-t-0 lg:border-l border-gray-200 bg-gray-50 p-6">
-                <div className="rounded-lg bg-white border border-gray-200 p-4 mb-5">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-950 mb-4">
-                    <Image className="w-4 h-4 text-techvaults-red" />
-                    Concept Visual
-                  </div>
-                  <div className="space-y-2">
+              <aside className="space-y-5 border-t border-line bg-surface-muted/40 px-5 py-6 sm:px-6 lg:border-l lg:border-t-0">
+                <div>
+                  <p className="t-overline">How it fits together</p>
+                  <ol className="mt-3 space-y-2">
                     {activeTopic.visual.layers.map((layer, index) => (
-                      <div
-                        key={layer}
-                        className="flex items-center gap-3 rounded-md border border-gray-200 bg-white p-3"
-                      >
-                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-950 text-xs font-semibold text-white">
+                      <li key={layer} className="flex items-center gap-3 rounded-lg border border-line bg-surface p-3">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-2xs font-semibold text-ink-inverse">
                           {index + 1}
                         </span>
-                        <span className="text-sm text-gray-700">{layer}</span>
-                      </div>
+                        <span className="text-sm text-ink-secondary">{layer}</span>
+                      </li>
                     ))}
-                  </div>
-                  <p className="text-xs text-gray-500 mt-4">
-                    Image generation prompt: {activeTopic.imagePrompt}
+                  </ol>
+                </div>
+                <div>
+                  <p className="t-overline flex items-center gap-1.5">
+                    <Layers className="h-3 w-3" /> Sources
                   </p>
-                </div>
-
-                <div className="rounded-lg bg-white border border-gray-200 p-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-950 mb-3">
-                    <Layers className="w-4 h-4 text-techvaults-red" />
-                    Sources
-                  </div>
-                  <p className="text-xs text-gray-600 mb-3">{activeTopic.sourceNote}</p>
-                  <div className="space-y-2">
+                  {activeTopic.sourceNote && <p className="mt-2 text-xs text-ink-muted">{activeTopic.sourceNote}</p>}
+                  <ul className="mt-3 space-y-1.5">
                     {activeTopic.sources.map((source) => (
-                      <a
-                        key={source.url}
-                        href={source.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block text-sm text-techvaults-red hover:underline"
-                      >
-                        {source.label}
-                      </a>
+                      <li key={source.url}>
+                        <a
+                          href={source.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-sm font-medium text-brand underline-offset-4 hover:underline"
+                        >
+                          {source.label} <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
-              </div>
+              </aside>
             </div>
-          </section>
+          </Card>
 
-          <section className="bg-white border border-gray-200 rounded-lg p-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-6">
+          {/* Quiz */}
+          <Card>
+            <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <div>
-                <h2 className="text-xl font-bold text-gray-950">Mastery Quiz</h2>
-                <p className="text-sm text-gray-600">
-                  Answer all questions to submit. Score 90% or higher to unlock the next mastery level.
-                </p>
+                <h2 className="t-heading">Mastery quiz · {getLevelLabel(quizLevel)}</h2>
+                <p className="mt-0.5 text-sm text-ink-muted">Answer every question, then submit. Score 90% or higher to reach the next level.</p>
               </div>
-              <div className="text-sm text-gray-600">
-                {answeredCount}/{quizQuestions.length} answered
+              <div className="flex w-full items-center gap-3 sm:w-48">
+                <Progress value={(answeredCount / Math.max(1, quizQuestions.length)) * 100} size="sm" tone="info" label="Questions answered" />
+                <span className="text-xs tabular text-ink-muted">
+                  {answeredCount}/{quizQuestions.length}
+                </span>
               </div>
             </div>
 
-            <div className="space-y-4">
+            <ol className="divide-y divide-line">
               {quizQuestions.map((question, index) => {
                 const selected = answers[question.id];
                 const isCorrect = submitted && selected === question.correctAnswer;
-                const isWrong = submitted && selected && selected !== question.correctAnswer;
-
                 return (
-                  <div key={question.id} className="rounded-lg border border-gray-200 p-4">
-                    <div className="flex items-start gap-3 mb-4">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-700">
-                        {index + 1}
-                      </span>
-                      <h3 className="font-semibold text-gray-950">{question.question}</h3>
-                    </div>
-
-                    <div className="grid gap-2">
-                      {question.options.map((option) => {
+                  <li key={question.id} className="px-5 py-5 sm:px-6">
+                    <p className="flex gap-3 text-[15px] font-medium leading-6 text-ink">
+                      <span className="text-ink-muted tabular">{index + 1}.</span>
+                      {question.question}
+                    </p>
+                    <div className="mt-3 grid gap-2 sm:pl-6">
+                      {question.options.map((option, oi) => {
                         const isSelected = selected === option.id;
                         const isAnswer = submitted && option.id === question.correctAnswer;
-
                         return (
                           <button
                             key={option.id}
                             type="button"
                             disabled={submitted}
-                            onClick={() =>
-                              setAnswers((current) => ({ ...current, [question.id]: option.id }))
-                            }
-                            className={`rounded-md border px-4 py-3 text-left text-sm transition-colors ${
+                            onClick={() => setAnswers((current) => ({ ...current, [question.id]: option.id }))}
+                            aria-pressed={isSelected}
+                            className={cn(
+                              'flex items-center gap-3 rounded-lg border px-4 py-2.5 text-left text-sm transition-colors',
                               isAnswer
-                                ? 'border-green-500 bg-green-50 text-green-800'
+                                ? 'border-success bg-success-soft text-ink'
                                 : submitted && isSelected
-                                ? 'border-red-500 bg-red-50 text-red-800'
-                                : isSelected
-                                ? 'border-techvaults-red bg-red-50 text-gray-950'
-                                : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
-                            }`}
+                                  ? 'border-danger bg-danger-soft text-ink'
+                                  : submitted
+                                    ? 'border-line text-ink-muted'
+                                    : isSelected
+                                      ? 'border-brand bg-brand-soft/60 text-ink'
+                                      : 'border-line-strong text-ink-secondary hover:border-ink-muted hover:bg-surface-muted'
+                            )}
                           >
+                            <span
+                              className={cn(
+                                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-2xs font-semibold',
+                                isSelected && !submitted ? 'border-brand bg-brand text-brand-fg' : 'border-line-strong text-ink-muted'
+                              )}
+                            >
+                              {String.fromCharCode(65 + oi)}
+                            </span>
                             {option.text}
                           </button>
                         );
                       })}
                     </div>
-
                     {submitted && (
-                      <div className={`mt-4 rounded-md p-3 text-sm ${isCorrect ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}>
-                        <div className="flex items-center gap-2 font-semibold mb-1">
-                          {isWrong ? <XCircle className="w-4 h-4" /> : <CheckCircle className="w-4 h-4" />}
+                      <div className={cn('mt-3 rounded-lg px-4 py-3 text-sm sm:ml-6', isCorrect ? 'bg-success-soft' : 'bg-danger-soft')}>
+                        <p className={cn('flex items-center gap-2 font-semibold', isCorrect ? 'text-success' : 'text-danger')}>
+                          {isCorrect ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
                           {isCorrect ? 'Correct' : 'Review this concept'}
-                        </div>
-                        <p>{question.explanation}</p>
-                        <p className="mt-2 text-xs opacity-80">Source: {question.source}</p>
+                        </p>
+                        <p className="mt-1 leading-6 text-ink-secondary">{question.explanation}</p>
+                        <p className="mt-1.5 text-xs text-ink-muted">Source: {question.source}</p>
                       </div>
                     )}
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ol>
 
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-4 border-t border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               {submitted ? (
-                <div className="rounded-lg bg-gray-50 border border-gray-200 px-4 py-3">
-                  <div className="flex items-center gap-2 font-semibold text-gray-950">
-                    <ShieldCheck className="w-5 h-5 text-techvaults-red" />
-                    Score: {score}%
+                <div className="flex items-center gap-3">
+                  <div
+                    className={cn(
+                      'flex h-11 w-11 items-center justify-center rounded-full text-sm font-semibold tabular',
+                      score >= 90 ? 'bg-success-soft text-success' : score >= 75 ? 'bg-warning-soft text-warning' : 'bg-danger-soft text-danger'
+                    )}
+                  >
+                    {score}%
                   </div>
-                  <p className="text-sm text-gray-600 mt-1">{getMasteryHint(score)}</p>
+                  <div>
+                    <p className="text-sm font-semibold text-ink">
+                      {levelledUp ? `Level up: ${getLevelLabel(activeProgress.level)}` : `${correctCount} of ${quizQuestions.length} correct`}
+                    </p>
+                    <p className="text-sm text-ink-muted">{getMasteryHint(score)}</p>
+                  </div>
                 </div>
               ) : (
-                <p className="text-sm text-gray-600">
-                  Your quiz grows from 10 questions as your concept mastery level increases.
+                <p className="text-sm text-ink-muted">
+                  {answeredCount === quizQuestions.length ? 'All answered. Submit when ready.' : `${quizQuestions.length - answeredCount} question${quizQuestions.length - answeredCount === 1 ? '' : 's'} left.`}
                 </p>
               )}
-
-              <div className="flex gap-3">
-                {submitted && (
-                  <button
-                    type="button"
-                    onClick={resetQuiz}
-                    className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                    Try Again
-                  </button>
+              <div className="flex gap-2">
+                {submitted ? (
+                  levelledUp ? (
+                    <Button onClick={() => startRound(activeTopic.slug, activeProgress.level)}>
+                      Start {getLevelLabel(activeProgress.level)} quiz <ArrowRight />
+                    </Button>
+                  ) : (
+                    <Button variant="secondary" onClick={() => startRound(activeTopic.slug, activeProgress.level)}>
+                      <RotateCcw /> Try again
+                    </Button>
+                  )
+                ) : (
+                  <Button onClick={submitQuiz} disabled={answeredCount !== quizQuestions.length}>
+                    <CheckCircle2 /> Submit quiz
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  onClick={submitQuiz}
-                  disabled={submitted || answeredCount !== quizQuestions.length}
-                  className="inline-flex items-center gap-2 rounded-lg bg-techvaults-red px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <CheckCircle className="w-4 h-4" />
-                  Submit Quiz
-                </button>
               </div>
             </div>
-          </section>
-        </main>
+          </Card>
+        </div>
       </div>
     </div>
   );

@@ -86,7 +86,7 @@ export default async function DashboardLessonPage({ params }: DashboardLessonPag
   return (
     <DashboardLayout 
       user={session.user} 
-      currentPage={`${currentLesson.title} - Learning`}
+      currentPage={`Learn · ${certification.name}`}
       fullWidth
     >
       <LessonViewer

@@ -1,450 +1,323 @@
 'use client';
 
-import { useState } from 'react';
-import { motion } from 'framer-motion';
-import { 
-  ArrowLeft,
-  BookOpen, 
-  Clock, 
-  CheckCircle, 
-  PlayCircle, 
-  Trophy,
-  Star,
-  Target,
-  Calendar,
-  Award,
-  TrendingUp,
-  Users,
-  ExternalLink,
-  ChevronRight,
-  BarChart3
-} from 'lucide-react';
 import Link from 'next/link';
+import { format } from 'date-fns';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  ChevronRight,
+  Circle,
+  ClipboardCheck,
+  Clock,
+  Lock,
+  Target,
+  TrendingUp,
+  Trophy,
+} from 'lucide-react';
 import CloudProviderLogo from '@/components/CloudProviderLogo';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { Progress, ProgressRing } from '@/components/ui/progress';
+import { EmptyState, StatTile } from '@/components/ui/misc';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 
-interface CertificationOverviewProps {
-  certification: any;
-  userId: string;
+const TABS = ['overview', 'curriculum', 'progress'] as const;
+type Tab = (typeof TABS)[number];
+
+const isDone = (lesson: any) => !!lesson.userProgress?.[0]?.completed;
+
+function formatMinutes(total: number) {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`;
 }
 
-export default function CertificationOverview({ certification, userId }: CertificationOverviewProps) {
-  const [activeTab, setActiveTab] = useState('overview');
+export default function CertificationOverview({
+  certification,
+  initialTab,
+}: {
+  certification: any;
+  userId?: string;
+  initialTab?: string;
+}) {
+  const tab: Tab = TABS.includes(initialTab as Tab) ? (initialTab as Tab) : 'overview';
+  const base = `/dashboard/learning/${certification.slug}`;
+  const examHref = `/exam/start?certificationId=${certification.id}`;
 
-  // Calculate overall progress
-  const totalLessons = certification.learningModules.reduce((acc: number, module: any) => 
-    acc + module.lessons.length, 0
-  );
-  
-  const completedLessons = certification.learningModules.reduce((acc: number, module: any) =>
-    acc + module.lessons.filter((lesson: any) => 
-      lesson.userProgress.length > 0 && lesson.userProgress[0].completed
-    ).length, 0
-  );
-  
-  const overallProgress = totalLessons > 0 ? Math.round((completedLessons / totalLessons) * 100) : 0;
+  const modules: any[] = certification.learningModules;
+  const lessons = modules.flatMap((m) => m.lessons);
+  const totalLessons = lessons.length;
+  const completedLessons = lessons.filter(isDone).length;
+  const progress = totalLessons ? Math.round((completedLessons / totalLessons) * 100) : 0;
+  const totalTime = lessons.reduce((s: number, l: any) => s + (l.estimatedTime || 0), 0);
+  const remainingTime = lessons.filter((l: any) => !isDone(l)).reduce((s: number, l: any) => s + (l.estimatedTime || 0), 0);
+  const nextLesson = lessons.find((l: any) => !isDone(l)) ?? lessons[0];
+  const examUnlocked = totalLessons === 0 || completedLessons === totalLessons;
 
-  // Calculate estimated time
-  const totalTime = certification.learningModules.reduce((acc: number, module: any) => 
-    acc + module.lessons.reduce((lessonAcc: number, lesson: any) => 
-      lessonAcc + lesson.estimatedTime, 0
-    ), 0
-  );
+  const attempts: any[] = certification.examAttempts.filter((a: any) => a.completedAt);
+  const bestScore = attempts.length ? Math.round(Math.max(...attempts.map((a) => a.score ?? 0))) : null;
+  const passed = attempts.some((a) => a.passed);
+  const prerequisites: string[] = Array.isArray(certification.prerequisites) ? certification.prerequisites : [];
 
-  // Get user's best score
-  const bestScore = certification.examAttempts.length > 0 
-    ? Math.max(...certification.examAttempts.map((attempt: any) => attempt.score || 0))
-    : null;
-
-  // Check if user has passed
-  const hasPassed = certification.examAttempts.some((attempt: any) => attempt.passed);
-
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: Target },
-    { id: 'curriculum', label: 'Learning Path', icon: BookOpen },
-    { id: 'progress', label: 'Progress', icon: TrendingUp },
-  ];
-
-  const renderOverview = () => (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-      {/* Main Content */}
-      <div className="lg:col-span-2 space-y-8">
-        {/* Description */}
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">About This Certification</h3>
-          <p className="text-gray-600 leading-relaxed">{certification.description}</p>
-        </div>
-
-        {/* Exam Domains */}
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Exam Domains</h3>
-          <div className="space-y-3">
-            {certification.domains.map((domain: any) => (
-              <div key={domain.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                <div>
-                  <h4 className="font-medium text-gray-900">{domain.name}</h4>
-                  <p className="text-sm text-gray-600">{domain.description}</p>
-                </div>
-                <div className="text-sm font-medium text-techvaults-red">
-                  {domain.weight}%
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Prerequisites */}
-        {certification.prerequisites && Array.isArray(certification.prerequisites) && certification.prerequisites.length > 0 && (
-          <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Prerequisites</h3>
-            <ul className="space-y-2">
-              {certification.prerequisites.map((prereq: string, index: number) => (
-                <li key={index} className="flex items-center text-gray-600">
-                  <CheckCircle className="w-4 h-4 text-green-500 mr-2 flex-shrink-0" />
-                  {prereq}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-
-      {/* Sidebar */}
-      <div className="space-y-6">
-        {/* Quick Stats */}
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Quick Stats</h3>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-gray-600">Difficulty</span>
-              <div className="flex items-center">
-                {Array.from({ length: certification.difficulty }, (_, i) => (
-                  <Star key={i} className="w-4 h-4 text-yellow-400 fill-current" />
-                ))}
-              </div>
-            </div>
-            
-            <div className="flex items-center justify-between">
-              <span className="text-gray-600">Duration</span>
-              <span className="font-medium">{certification.examDuration} min</span>
-            </div>
-            
-            <div className="flex items-center justify-between">
-              <span className="text-gray-600">Questions</span>
-              <span className="font-medium">{certification.questionCount}</span>
-            </div>
-            
-            <div className="flex items-center justify-between">
-              <span className="text-gray-600">Passing Score</span>
-              <span className="font-medium">{certification.passingScore}%</span>
-            </div>
-            
-            {certification.examCost && (
-              <div className="flex items-center justify-between">
-                <span className="text-gray-600">Exam Cost</span>
-                <span className="font-medium">${certification.examCost}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Learning Progress */}
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Your Progress</h3>
-          <div className="space-y-4">
-            <div>
-              <div className="flex items-center justify-between text-sm mb-2">
-                <span className="text-gray-600">Overall Progress</span>
-                <span className="font-medium text-gray-900">{overallProgress}%</span>
-              </div>
-              <div className="w-full bg-gray-200 rounded-full h-3">
-                <motion.div
-                  className="bg-techvaults-red rounded-full h-3"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${overallProgress}%` }}
-                  transition={{ duration: 0.8, ease: "easeOut" }}
-                />
-              </div>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4 pt-4">
-              <div className="text-center">
-                <div className="text-2xl font-bold text-blue-600">{completedLessons}</div>
-                <div className="text-sm text-gray-600">Completed</div>
-              </div>
-              <div className="text-center">
-                <div className="text-2xl font-bold text-gray-400">{totalLessons - completedLessons}</div>
-                <div className="text-sm text-gray-600">Remaining</div>
-              </div>
-            </div>
-
-            {bestScore !== null && (
-              <div className="pt-4 border-t border-gray-100">
-                <div className="text-center">
-                  <div className="text-2xl font-bold text-green-600">{Math.round(bestScore)}%</div>
-                  <div className="text-sm text-gray-600">Best Score</div>
-                  {hasPassed && (
-                    <div className="flex items-center justify-center mt-2">
-                      <Trophy className="w-4 h-4 text-yellow-500 mr-1" />
-                      <span className="text-sm text-green-600 font-medium">Passed!</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="space-y-3">
-          <Link href={`/dashboard/learning/${certification.slug}/lessons`}>
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="w-full bg-techvaults-red text-white py-3 rounded-lg font-medium hover:bg-red-700 transition-colors flex items-center justify-center"
-            >
-              {overallProgress === 0 ? (
-                <>
-                  <PlayCircle className="w-5 h-5 mr-2" />
-                  Start Learning
-                </>
-              ) : overallProgress === 100 ? (
-                <>
-                  <Trophy className="w-5 h-5 mr-2" />
-                  Review Content
-                </>
-              ) : (
-                <>
-                  <BookOpen className="w-5 h-5 mr-2" />
-                  Continue Learning
-                </>
-              )}
-            </motion.button>
-          </Link>
-          
-          <Link href="/exam/start">
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="w-full bg-gray-100 text-gray-700 py-3 rounded-lg font-medium hover:bg-gray-200 transition-colors flex items-center justify-center"
-            >
-              <Target className="w-5 h-5 mr-2" />
-              Take Practice Exam
-            </motion.button>
-          </Link>
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderCurriculum = () => (
-    <div className="space-y-6">
-      {certification.learningModules.map((module: any, moduleIndex: number) => {
-        const moduleCompleted = module.lessons.filter((lesson: any) => 
-          lesson.userProgress.length > 0 && lesson.userProgress[0].completed
-        ).length;
-        const moduleProgress = module.lessons.length > 0 
-          ? Math.round((moduleCompleted / module.lessons.length) * 100) 
-          : 0;
-
-        return (
-          <motion.div
-            key={module.id}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: moduleIndex * 0.1 }}
-            className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden"
-          >
-            <div className="p-6">
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                    {module.title}
-                  </h3>
-                  <p className="text-gray-600">{module.description}</p>
-                </div>
-                <div className="ml-4 text-right">
-                  <div className="text-sm text-gray-500 mb-1">{moduleProgress}% complete</div>
-                  <div className="w-16 bg-gray-200 rounded-full h-2">
-                    <div
-                      className="bg-techvaults-red rounded-full h-2 transition-all duration-300"
-                      style={{ width: `${moduleProgress}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                {module.lessons.map((lesson: any, lessonIndex: number) => {
-                  const isCompleted = lesson.userProgress.length > 0 && lesson.userProgress[0].completed;
-                  
-                  return (
-                    <Link
-                      key={lesson.id}
-                      href={`/dashboard/learning/${certification.slug}/lessons/${lesson.slug}`}
-                      className="block p-3 rounded-lg hover:bg-gray-50 transition-colors"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center space-x-3">
-                          {isCompleted ? (
-                            <CheckCircle className="w-5 h-5 text-green-500 flex-shrink-0" />
-                          ) : (
-                            <div className="w-5 h-5 rounded-full border-2 border-gray-300 flex-shrink-0" />
-                          )}
-                          <div>
-                            <h4 className={`font-medium ${isCompleted ? 'text-green-700' : 'text-gray-900'}`}>
-                              {lesson.title}
-                            </h4>
-                            <div className="flex items-center text-sm text-gray-500 mt-1">
-                              <Clock className="w-3 h-3 mr-1" />
-                              {lesson.estimatedTime} min
-                            </div>
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-gray-400" />
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          </motion.div>
-        );
-      })}
-    </div>
-  );
-
-  const renderProgress = () => (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-      {/* Progress Overview */}
-      <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Learning Progress</h3>
-        <div className="space-y-6">
-          <div className="text-center">
-            <div className="text-4xl font-bold text-techvaults-red mb-2">{overallProgress}%</div>
-            <p className="text-gray-600">Overall Completion</p>
-          </div>
-          
-          <div className="grid grid-cols-2 gap-4">
-            <div className="text-center p-4 bg-green-50 rounded-lg">
-              <div className="text-2xl font-bold text-green-600">{completedLessons}</div>
-              <div className="text-sm text-green-700">Lessons Completed</div>
-            </div>
-            <div className="text-center p-4 bg-blue-50 rounded-lg">
-              <div className="text-2xl font-bold text-blue-600">{Math.round(totalTime / 60)}h {totalTime % 60}m</div>
-              <div className="text-sm text-blue-700">Total Content</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Recent Activity */}
-      <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Recent Exam Attempts</h3>
-        {certification.examAttempts.length > 0 ? (
-          <div className="space-y-3">
-            {certification.examAttempts.slice(0, 5).map((attempt: any) => (
-              <div key={attempt.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                <div>
-                  <div className="font-medium text-gray-900">
-                    {attempt.passed ? 'Passed' : 'Practice'} Exam
-                  </div>
-                  <div className="text-sm text-gray-600">
-                    {new Date(attempt.startedAt).toLocaleDateString()}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className={`font-medium ${attempt.passed ? 'text-green-600' : 'text-gray-900'}`}>
-                    {Math.round(attempt.score || 0)}%
-                  </div>
-                  {attempt.passed && (
-                    <Trophy className="w-4 h-4 text-yellow-500 inline-block ml-1" />
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-gray-600 text-center py-4">No exam attempts yet</p>
-        )}
-      </div>
-    </div>
-  );
+  const primaryCta = !totalLessons ? null : progress === 100 ? 'Review lessons' : progress === 0 ? 'Start learning' : 'Continue learning';
 
   return (
-    <div className="py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Header */}
-        <div className="mb-8">
-          <Link href="/dashboard/learning" className="inline-flex items-center text-techvaults-red hover:text-red-700 mb-4">
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            Back to Learning Center
-          </Link>
-          
-          <div className="flex items-start justify-between">
-            <div className="flex items-center space-x-4">
-              <CloudProviderLogo 
-                provider={certification.provider.slug}
-                size={60}
-                className="flex-shrink-0"
-              />
-              <div>
-                <h1 className="text-3xl font-bold text-gray-900">
-                  {certification.fullName}
-                </h1>
-                <p className="text-lg text-gray-600 mt-1">
-                  {certification.provider.displayName} • {certification.level.displayName}
-                </p>
-                <div className="flex items-center space-x-4 mt-2">
-                  <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
-                    {certification.code}
-                  </span>
-                  {hasPassed && (
-                    <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800">
-                      <Trophy className="w-4 h-4 mr-1" />
-                      Certified
-                    </span>
-                  )}
-                </div>
+    <div>
+      <Link href="/dashboard/learning" className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink">
+        <ArrowLeft className="h-3.5 w-3.5" /> Learning center
+      </Link>
+
+      {/* Hero */}
+      <Card className="mt-4 p-5 sm:p-6">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-start gap-4">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-line bg-surface">
+              <CloudProviderLogo provider={certification.provider.slug} size={34} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="outline" size="sm">
+                  {certification.code}
+                </Badge>
+                <Badge size="sm">{certification.level.displayName ?? certification.level.name}</Badge>
+                {passed && (
+                  <Badge tone="success" size="sm">
+                    <Trophy /> Passed
+                  </Badge>
+                )}
               </div>
+              <h1 className="mt-2 text-xl font-semibold tracking-tight sm:text-2xl">{certification.fullName}</h1>
+              <p className="mt-1 text-sm text-ink-muted">{certification.provider.displayName}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-5">
+            <ProgressRing value={progress} size={84} stroke={8} tone={progress === 100 ? 'success' : 'brand'} label="Learning path progress">
+              <span className="text-lg font-semibold tabular text-ink">{progress}%</span>
+            </ProgressRing>
+            <div className="flex flex-col gap-2">
+              {primaryCta && nextLesson && (
+                <Button asChild>
+                  <Link href={`${base}/lessons/${nextLesson.slug}`}>
+                    {primaryCta} <ArrowRight />
+                  </Link>
+                </Button>
+              )}
+              <Button asChild variant="secondary">
+                <Link href={examHref}>
+                  {examUnlocked ? <ClipboardCheck /> : <Lock />}
+                  Practice exam
+                </Link>
+              </Button>
             </div>
           </div>
         </div>
+        {!examUnlocked && (
+          <p className="mt-5 flex items-center gap-2 border-t border-line pt-4 text-sm text-ink-muted">
+            <Lock className="h-3.5 w-3.5" />
+            Finish {totalLessons - completedLessons} more lesson{totalLessons - completedLessons === 1 ? '' : 's'} (about{' '}
+            {formatMinutes(remainingTime)}) to unlock the practice exam.
+          </p>
+        )}
+      </Card>
 
-        {/* Tabs */}
-        <div className="border-b border-gray-200 mb-8">
-          <nav className="-mb-px flex space-x-8">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center py-2 px-1 border-b-2 font-medium text-sm ${
-                    activeTab === tab.id
-                      ? 'border-techvaults-red text-techvaults-red'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 mr-2" />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+      <Tabs defaultValue={tab} className="mt-6">
+        <TabsList>
+          <TabsTrigger value="overview">
+            <Target /> Overview
+          </TabsTrigger>
+          <TabsTrigger value="curriculum">
+            <BookOpen /> Learning path
+          </TabsTrigger>
+          <TabsTrigger value="progress">
+            <TrendingUp /> Progress
+          </TabsTrigger>
+        </TabsList>
 
-        {/* Tab Content */}
-        <motion.div
-          key={activeTab}
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          {activeTab === 'overview' && renderOverview()}
-          {activeTab === 'curriculum' && renderCurriculum()}
-          {activeTab === 'progress' && renderProgress()}
-        </motion.div>
-      </div>
+        {/* Overview */}
+        <TabsContent value="overview" className="mt-6">
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="space-y-6 lg:col-span-2">
+              <Card>
+                <CardHeader title="About this certification" />
+                <CardBody>
+                  <p className="t-body">{certification.description}</p>
+                  {prerequisites.length > 0 && (
+                    <>
+                      <p className="t-overline mt-6">Recommended background</p>
+                      <ul className="mt-3 space-y-2">
+                        {prerequisites.map((p, i) => (
+                          <li key={i} className="flex items-start gap-2 text-sm text-ink-secondary">
+                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> {p}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </CardBody>
+              </Card>
+
+              {certification.domains.length > 0 && (
+                <Card>
+                  <CardHeader title="Exam domains" description="How the real exam is weighted." />
+                  <CardBody className="space-y-4">
+                    {certification.domains.map((d: any) => (
+                      <div key={d.id}>
+                        <div className="flex items-baseline justify-between gap-4">
+                          <p className="text-sm font-medium text-ink">{d.name}</p>
+                          <span className="text-sm font-semibold tabular text-ink">{d.weight}%</span>
+                        </div>
+                        {d.description && <p className="mt-0.5 text-xs text-ink-muted">{d.description}</p>}
+                        <Progress value={d.weight} size="sm" tone="ink" className="mt-2" label={`${d.name} weight`} />
+                      </div>
+                    ))}
+                  </CardBody>
+                </Card>
+              )}
+            </div>
+
+            <Card className="h-fit">
+              <CardHeader title="Exam facts" />
+              <CardBody>
+                <dl className="divide-y divide-line text-sm">
+                  {[
+                    ['Duration', `${certification.examDuration} min`],
+                    ['Questions', certification.questionCount],
+                    ['Passing score', `${certification.passingScore}%`],
+                    ['Difficulty', `${certification.difficulty} / 5`],
+                    ...(certification.examCost ? [['Exam fee', `$${certification.examCost}`]] : []),
+                    ['Course length', formatMinutes(totalTime)],
+                  ].map(([k, v]) => (
+                    <div key={k as string} className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0">
+                      <dt className="text-ink-muted">{k}</dt>
+                      <dd className="font-medium tabular text-ink">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </CardBody>
+            </Card>
+          </div>
+        </TabsContent>
+
+        {/* Curriculum */}
+        <TabsContent value="curriculum" className="mt-6 space-y-4">
+          {modules.length === 0 && (
+            <Card>
+              <EmptyState icon={<BookOpen />} title="Lessons are on the way" description="This learning path has no lessons yet." />
+            </Card>
+          )}
+          {modules.map((m, mi) => {
+            const finished = m.lessons.filter(isDone).length;
+            const pct = m.lessons.length ? Math.round((finished / m.lessons.length) * 100) : 0;
+            return (
+              <Card key={m.id}>
+                <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                  <div className="min-w-0">
+                    <p className="t-overline">Module {mi + 1}</p>
+                    <h3 className="t-heading mt-1">{m.title}</h3>
+                    {m.description && <p className="mt-0.5 text-sm text-ink-muted">{m.description}</p>}
+                  </div>
+                  <div className="flex w-full shrink-0 items-center gap-3 sm:w-44">
+                    <Progress value={pct} size="sm" tone={pct === 100 ? 'success' : 'brand'} label={`${m.title} progress`} />
+                    <span className="text-xs tabular text-ink-muted">
+                      {finished}/{m.lessons.length}
+                    </span>
+                  </div>
+                </div>
+                <ul className="divide-y divide-line">
+                  {m.lessons.map((l: any) => {
+                    const complete = isDone(l);
+                    const up = l.id === nextLesson?.id && !complete;
+                    return (
+                      <li key={l.id}>
+                        <Link
+                          href={`${base}/lessons/${l.slug}`}
+                          className="group flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-muted/60 sm:px-6"
+                        >
+                          {complete ? (
+                            <CheckCircle2 className="h-[18px] w-[18px] shrink-0 text-success" />
+                          ) : (
+                            <Circle className={cn('h-[18px] w-[18px] shrink-0', up ? 'text-brand' : 'text-line-strong')} />
+                          )}
+                          <span className={cn('flex-1 text-sm', complete ? 'text-ink-secondary' : 'font-medium text-ink')}>{l.title}</span>
+                          {up && (
+                            <Badge tone="brand" size="sm">
+                              Up next
+                            </Badge>
+                          )}
+                          <span className="flex items-center gap-1 text-xs tabular text-ink-muted">
+                            <Clock className="h-3 w-3" /> {l.estimatedTime}m
+                          </span>
+                          <ChevronRight className="h-4 w-4 text-ink-muted transition-transform group-hover:translate-x-0.5" />
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Card>
+            );
+          })}
+        </TabsContent>
+
+        {/* Progress */}
+        <TabsContent value="progress" className="mt-6 space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatTile label="Lessons completed" value={`${completedLessons}/${totalLessons}`} icon={<BookOpen />} />
+            <StatTile label="Time remaining" value={formatMinutes(remainingTime)} icon={<Clock />} hint={`of ${formatMinutes(totalTime)} total`} />
+            <StatTile label="Exam attempts" value={attempts.length} icon={<ClipboardCheck />} />
+            <StatTile
+              label="Best score"
+              value={bestScore !== null ? `${bestScore}%` : '—'}
+              icon={<Trophy />}
+              hint={`Pass mark ${certification.passingScore}%`}
+            />
+          </div>
+
+          <Card>
+            <CardHeader title="Recent exam attempts" />
+            {attempts.length ? (
+              <ul className="mt-4 divide-y divide-line border-t border-line">
+                {attempts.map((a) => (
+                  <li key={a.id}>
+                    <Link href={`/exam/results/${a.id}`} className="flex items-center gap-4 px-5 py-3 hover:bg-surface-muted/60 sm:px-6">
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-ink">{format(new Date(a.completedAt), 'MMM d, yyyy · HH:mm')}</p>
+                        <p className="text-xs text-ink-muted tabular">
+                          {a.correctAnswers}/{a.totalQuestions} correct
+                        </p>
+                      </div>
+                      <Badge tone={a.passed ? 'success' : 'neutral'} size="sm">
+                        {a.passed ? 'Passed' : 'Not passed'}
+                      </Badge>
+                      <span className={cn('w-12 text-right text-sm font-semibold tabular', a.passed ? 'text-success' : 'text-ink')}>
+                        {Math.round(a.score ?? 0)}%
+                      </span>
+                      <ChevronRight className="h-4 w-4 text-ink-muted" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState
+                icon={<ClipboardCheck />}
+                title="No attempts yet"
+                description={examUnlocked ? 'You are ready. Sit a timed practice exam.' : 'Complete the learning path to unlock the practice exam.'}
+                action={
+                  examUnlocked ? (
+                    <Button asChild size="sm">
+                      <Link href={examHref}>Start practice exam</Link>
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

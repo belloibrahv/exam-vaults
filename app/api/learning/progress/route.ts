@@ -38,6 +38,20 @@ export async function POST(request: NextRequest) {
     });
     const wasCompleted = previous?.completed ?? false;
 
+    // A lesson can only be completed once every knowledge check in it has been attempted.
+    if (completed && !wasCompleted) {
+      const [checksTotal, checksAnswered] = await Promise.all([
+        prisma.knowledgeCheck.count({ where: { lessonId } }),
+        prisma.userKnowledgeCheckAnswer.count({ where: { userId: session.user.id, knowledgeCheck: { lessonId } } }),
+      ]);
+      if (checksAnswered < checksTotal) {
+        return NextResponse.json(
+          { error: `Answer the knowledge check first (${checksAnswered}/${checksTotal} answered).` },
+          { status: 409 }
+        );
+      }
+    }
+
     // Upsert user lesson progress
     const progress = await prisma.userLessonProgress.upsert({
       where: {

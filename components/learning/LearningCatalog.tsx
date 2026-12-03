@@ -1,350 +1,265 @@
 'use client';
 
-import { useState } from 'react';
-import { motion } from 'framer-motion';
-import { 
-  BookOpen, 
-  Clock, 
-  CheckCircle, 
-  PlayCircle, 
-  Trophy,
-  Star,
-  Filter,
-  Search,
-  Brain,
-  Layers,
-  Sparkles
-} from 'lucide-react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { ArrowRight, BookOpen, Brain, CheckCircle2, Clock, Layers, Lock, Search, SearchX, Unlock } from 'lucide-react';
 import CloudProviderLogo from '@/components/CloudProviderLogo';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { Input, Select } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import { EmptyState, StatTile } from '@/components/ui/misc';
+import { cn } from '@/lib/utils';
 
-interface LearningCatalogProps {
-  certifications: any[];
+interface CertSummary {
+  id: string;
+  slug: string;
+  name: string;
+  fullName: string;
+  code: string;
+  description: string;
+  provider: { slug: string; name: string; displayName: string };
+  level: { slug: string; name: string; displayName: string; order: number };
+  lessonsTotal: number;
+  lessonsDone: number;
+  minutesTotal: number;
+  minutesLeft: number;
+  progress: number;
+  nextLessonSlug: string | null;
 }
 
-export default function LearningCatalog({ certifications }: LearningCatalogProps) {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedProvider, setSelectedProvider] = useState<string>('all');
-  const [selectedLevel, setSelectedLevel] = useState<string>('all');
-
-  // Extract unique providers and levels for filtering
-  const providers = Array.from(
-    new Set(certifications.map(cert => cert.provider.slug))
-  );
-  const levels = Array.from(
-    new Set(certifications.map(cert => cert.level.slug))
-  );
-
-  // Filter certifications based on search and filters
-  const filteredCertifications = certifications.filter(cert => {
-    const matchesSearch = cert.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         cert.fullName.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesProvider = selectedProvider === 'all' || cert.provider.slug === selectedProvider;
-    const matchesLevel = selectedLevel === 'all' || cert.level.slug === selectedLevel;
-    
-    return matchesSearch && matchesProvider && matchesLevel;
-  });
-
-  // Calculate progress for a certification
-  const calculateProgress = (cert: any) => {
-    const totalLessons = cert.learningModules.reduce((acc: number, module: any) => 
-      acc + module.lessons.length, 0
-    );
-    
-    if (totalLessons === 0) return 0;
-    
-    const completedLessons = cert.learningModules.reduce((acc: number, module: any) =>
-      acc + module.lessons.filter((lesson: any) => 
-        lesson.userProgress.length > 0 && lesson.userProgress[0].completed
-      ).length, 0
-    );
-    
-    return Math.round((completedLessons / totalLessons) * 100);
+function summarize(cert: any): CertSummary {
+  const lessons = cert.learningModules.flatMap((m: any) => m.lessons);
+  const isDone = (l: any) => !!l.userProgress?.[0]?.completed;
+  const lessonsDone = lessons.filter(isDone).length;
+  const minutesTotal = lessons.reduce((s: number, l: any) => s + (l.estimatedTime || 0), 0);
+  const minutesLeft = lessons.filter((l: any) => !isDone(l)).reduce((s: number, l: any) => s + (l.estimatedTime || 0), 0);
+  return {
+    id: cert.id,
+    slug: cert.slug,
+    name: cert.name,
+    fullName: cert.fullName,
+    code: cert.code,
+    description: cert.description,
+    provider: cert.provider,
+    level: cert.level,
+    lessonsTotal: lessons.length,
+    lessonsDone,
+    minutesTotal,
+    minutesLeft,
+    progress: lessons.length ? Math.round((lessonsDone / lessons.length) * 100) : 0,
+    nextLessonSlug: (lessons.find((l: any) => !isDone(l)) ?? lessons[0])?.slug ?? null,
   };
+}
 
-  // Get status badge for certification
-  const getStatusBadge = (cert: any, progress: number) => {
-    if (progress === 0) {
-      return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
-          <PlayCircle className="w-3 h-3 mr-1" />
-          Start Learning
-        </span>
-      );
-    } else if (progress === 100) {
-      return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-          <CheckCircle className="w-3 h-3 mr-1" />
-          Completed
-        </span>
-      );
-    } else {
-      return (
-        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-          <BookOpen className="w-3 h-3 mr-1" />
-          In Progress
-        </span>
-      );
+function formatMinutes(total: number) {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`;
+}
+
+export default function LearningCatalog({ certifications }: { certifications: any[] }) {
+  const [q, setQ] = useState('');
+  const [provider, setProvider] = useState('all');
+  const [status, setStatus] = useState('all');
+
+  const all = useMemo(() => certifications.map(summarize), [certifications]);
+  const providers = useMemo(() => Array.from(new Map(all.map((c) => [c.provider.slug, c.provider])).values()), [all]);
+
+  const filtered = all.filter((c) => {
+    if (provider !== 'all' && c.provider.slug !== provider) return false;
+    if (status === 'in-progress' && !(c.progress > 0 && c.progress < 100)) return false;
+    if (status === 'completed' && c.progress !== 100) return false;
+    if (status === 'not-started' && c.progress !== 0) return false;
+    if (q) {
+      const s = q.toLowerCase();
+      return c.name.toLowerCase().includes(s) || c.fullName.toLowerCase().includes(s) || c.code.toLowerCase().includes(s);
     }
-  };
+    return true;
+  });
+  // In-progress paths first: momentum matters more than catalogue order.
+  const sorted = [...filtered].sort((a, b) => Number(b.progress > 0 && b.progress < 100) - Number(a.progress > 0 && a.progress < 100));
+
+  const inProgress = all.filter((c) => c.progress > 0 && c.progress < 100);
+  const completed = all.filter((c) => c.progress === 100 && c.lessonsTotal > 0);
+  const lessonsDone = all.reduce((s, c) => s + c.lessonsDone, 0);
+  const resume = [...inProgress].sort((a, b) => b.progress - a.progress)[0];
 
   return (
-    <div className="space-y-8">
-      {/* Search and Filters */}
-      <div className="flex flex-col sm:flex-row gap-4">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-          <input
-            type="text"
-            placeholder="Search certifications..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-techvaults-red focus:border-transparent"
-          />
-        </div>
-        
-        <select
-          value={selectedProvider}
-          onChange={(e) => setSelectedProvider(e.target.value)}
-          className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-techvaults-red focus:border-transparent"
-        >
-          <option value="all">All Providers</option>
-          {providers.map(provider => (
-            <option key={provider} value={provider} className="capitalize">
-              {provider}
-            </option>
-          ))}
-        </select>
-        
-        <select
-          value={selectedLevel}
-          onChange={(e) => setSelectedLevel(e.target.value)}
-          className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-techvaults-red focus:border-transparent"
-        >
-          <option value="all">All Levels</option>
-          {levels.map(level => (
-            <option key={level} value={level} className="capitalize">
-              {level}
-            </option>
-          ))}
-        </select>
+    <div className="mt-8 space-y-8">
+      {/* Summary */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile label="Paths in progress" value={inProgress.length} icon={<BookOpen />} />
+        <StatTile label="Paths completed" value={completed.length} icon={<CheckCircle2 />} hint="Each one unlocks its practice exam" />
+        <StatTile label="Lessons completed" value={lessonsDone} icon={<Layers />} />
+        {resume ? (
+          <Link
+            href={`/dashboard/learning/${resume.slug}/lessons/${resume.nextLessonSlug}`}
+            className="group flex flex-col justify-between rounded-xl border border-ink bg-ink p-5 text-ink-inverse shadow-card transition-colors hover:bg-ink/90"
+          >
+            <span className="text-sm text-ink-inverse/70">Pick up where you left off</span>
+            <span className="mt-2 flex items-center justify-between gap-2">
+              <span className="truncate text-base font-semibold">{resume.name}</span>
+              <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5" />
+            </span>
+            <Progress value={resume.progress} size="sm" className="mt-3 bg-white/15" label="Progress" />
+          </Link>
+        ) : (
+          <StatTile label="Next step" value="Pick a path" icon={<ArrowRight />} hint="Start with your committed certification" />
+        )}
       </div>
 
-      {/* Certification Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-white rounded-xl shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden border border-gray-200"
-        >
-          <div className="p-6 pb-4">
-            <div className="flex items-start justify-between mb-4">
-              <div className="flex items-center space-x-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-gray-950 text-white">
-                  <Brain className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-gray-900 text-lg">
-                    Cloud Foundations
-                  </h3>
-                  <p className="text-sm text-gray-600">
-                    Concept mastery track
-                  </p>
-                </div>
-              </div>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-50 text-techvaults-red">
-                <Sparkles className="w-3 h-3 mr-1" />
-                New
-              </span>
-            </div>
-
-            <p className="text-gray-600 text-sm mb-4 line-clamp-3">
-              Learn the background knowledge behind cloud exams with deep explanations, source-backed definitions,
-              concept visuals, and quizzes that grow as mastery improves.
-            </p>
-
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg bg-gray-50 p-3">
-                <div className="text-lg font-semibold text-gray-900">3</div>
-                <div className="text-xs text-gray-600">topics</div>
-              </div>
-              <div className="rounded-lg bg-gray-50 p-3">
-                <div className="text-lg font-semibold text-gray-900">10+</div>
-                <div className="text-xs text-gray-600">quiz start</div>
-              </div>
-              <div className="rounded-lg bg-gray-50 p-3">
-                <div className="text-lg font-semibold text-gray-900">4</div>
-                <div className="text-xs text-gray-600">levels</div>
-              </div>
-            </div>
+      {/* Featured: provider-neutral foundations */}
+      <Card className="overflow-hidden">
+        <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-ink text-ink-inverse">
+            <Brain className="h-6 w-6" />
           </div>
-
-          <div className="px-6 py-4 bg-gray-50 border-t border-gray-100">
-            <div className="flex items-center justify-between text-sm text-gray-600">
-              <span className="flex items-center">
-                <Layers className="w-4 h-4 mr-1" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="t-heading">Cloud Foundations</h2>
+              <Badge tone="brand" size="sm">
                 Provider-neutral
-              </span>
-              <span className="flex items-center">
-                <BookOpen className="w-4 h-4 mr-1" />
-                Cited lessons
-              </span>
+              </Badge>
             </div>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">
+              The concepts every cloud exam assumes you know, with cited explanations and quizzes that get harder as your mastery grows.
+            </p>
           </div>
-
-          <div className="px-6 py-4">
+          <Button asChild variant="secondary" className="shrink-0">
             <Link href="/dashboard/learning/cloud-foundations">
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                className="w-full bg-techvaults-red text-white py-2.5 rounded-lg font-medium hover:bg-red-700 transition-colors"
-              >
-                Start Foundations
-              </motion.button>
+              Open track <ArrowRight />
             </Link>
+          </Button>
+        </div>
+      </Card>
+
+      {/* Filters */}
+      <div>
+        <div className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-3 shadow-card lg:flex-row lg:items-center">
+          <div className="flex gap-1 overflow-x-auto rounded-lg bg-surface-muted p-1">
+            <FilterTab active={provider === 'all'} onClick={() => setProvider('all')}>
+              All
+            </FilterTab>
+            {providers.map((p) => (
+              <FilterTab key={p.slug} active={provider === p.slug} onClick={() => setProvider(p.slug)}>
+                <CloudProviderLogo provider={p.slug} size={16} />
+                {p.name}
+              </FilterTab>
+            ))}
           </div>
-        </motion.div>
+          <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:justify-end">
+            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="lg:w-44" aria-label="Status">
+              <option value="all">Any status</option>
+              <option value="in-progress">In progress</option>
+              <option value="not-started">Not started</option>
+              <option value="completed">Completed</option>
+            </Select>
+            <div className="lg:w-72">
+              <Input leadingIcon={<Search />} placeholder="Search by name or code" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search learning paths" />
+            </div>
+          </div>
+        </div>
 
-        {filteredCertifications.map((cert, index) => {
-          const progress = calculateProgress(cert);
-          const totalLessons = cert.learningModules.reduce((acc: number, module: any) => 
-            acc + module.lessons.length, 0
-          );
-          const estimatedHours = cert.learningModules.reduce((acc: number, module: any) => 
-            acc + module.lessons.reduce((lessonAcc: number, lesson: any) => 
-              lessonAcc + lesson.estimatedTime, 0
-            ), 0
-          );
+        <p className="mb-4 mt-6 text-sm text-ink-muted">
+          {sorted.length} learning path{sorted.length === 1 ? '' : 's'}
+        </p>
 
-          return (
-            <motion.div
-              key={cert.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.1 }}
-              className="bg-white rounded-xl shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden border border-gray-200"
-            >
-              {/* Card Header */}
-              <div className="p-6 pb-4">
-                <div className="flex items-start justify-between mb-4">
-                  <div className="flex items-center space-x-3">
-                    <CloudProviderLogo 
-                      provider={cert.provider.slug}
-                      size={40}
-                      className="flex-shrink-0"
-                    />
-                    <div>
-                      <h3 className="font-semibold text-gray-900 text-lg">
-                        {cert.name}
-                      </h3>
-                      <p className="text-sm text-gray-600">
-                        {cert.provider.displayName}
-                      </p>
-                    </div>
-                  </div>
-                  {getStatusBadge(cert, progress)}
-                </div>
-
-                <p className="text-gray-600 text-sm mb-4 line-clamp-3">
-                  {cert.description}
-                </p>
-
-                {/* Progress Bar */}
-                {progress > 0 && (
-                  <div className="mb-4">
-                    <div className="flex items-center justify-between text-sm mb-1">
-                      <span className="text-gray-600">Progress</span>
-                      <span className="font-medium text-gray-900">{progress}%</span>
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-2">
-                      <motion.div
-                        className="bg-techvaults-red rounded-full h-2"
-                        initial={{ width: 0 }}
-                        animate={{ width: `${progress}%` }}
-                        transition={{ duration: 0.8, ease: "easeOut" }}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Card Stats */}
-              <div className="px-6 py-4 bg-gray-50 border-t border-gray-100">
-                <div className="flex items-center justify-between text-sm text-gray-600">
-                  <div className="flex items-center space-x-4">
-                    <span className="flex items-center">
-                      <BookOpen className="w-4 h-4 mr-1" />
-                      {totalLessons} lessons
-                    </span>
-                    <span className="flex items-center">
-                      <Clock className="w-4 h-4 mr-1" />
-                      {Math.round(estimatedHours / 60)}h {estimatedHours % 60}m
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-1">
-                    {Array.from({ length: cert.difficulty }, (_, i) => (
-                      <Star key={i} className="w-4 h-4 text-yellow-400 fill-current" />
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Card Actions */}
-              <div className="px-6 py-4">
-                <Link href={`/dashboard/learning/${cert.slug}`}>
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    className="w-full bg-techvaults-red text-white py-2.5 rounded-lg font-medium hover:bg-red-700 transition-colors"
-                  >
-                    {progress === 0 ? 'Start Learning' : progress === 100 ? 'Review' : 'Continue Learning'}
-                  </motion.button>
-                </Link>
-              </div>
-            </motion.div>
-          );
-        })}
+        {sorted.length ? (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {sorted.map((c) => (
+              <PathCard key={c.id} cert={c} />
+            ))}
+          </div>
+        ) : (
+          <Card>
+            <EmptyState icon={<SearchX />} title="No learning paths match" description="Try a different provider, status or search term." />
+          </Card>
+        )}
       </div>
+    </div>
+  );
+}
 
-      {/* Empty State */}
-      {filteredCertifications.length === 0 && (
-        <div className="text-center py-12">
-          <BookOpen className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-gray-900 mb-2">
-            No certifications found
-          </h3>
-          <p className="text-gray-600">
-            Try adjusting your search terms or filters to find the certification you're looking for.
-          </p>
-        </div>
-      )}
+function PathCard({ cert: c }: { cert: CertSummary }) {
+  const hasLessons = c.lessonsTotal > 0;
+  const done = hasLessons && c.progress === 100;
+  const href = hasLessons && c.nextLessonSlug ? `/dashboard/learning/${c.slug}/lessons/${c.nextLessonSlug}` : `/dashboard/learning/${c.slug}`;
 
-      {/* Learning Stats Summary */}
-      {filteredCertifications.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Your Learning Journey</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="text-center p-4 bg-blue-50 rounded-lg">
-              <div className="text-2xl font-bold text-blue-600">
-                {filteredCertifications.filter(cert => calculateProgress(cert) > 0).length}
-              </div>
-              <div className="text-sm text-blue-700">In Progress</div>
+  return (
+    <Card interactive className="flex flex-col">
+      <Link href={`/dashboard/learning/${c.slug}`} className="flex-1 p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line">
+              <CloudProviderLogo provider={c.provider.slug} size={24} />
             </div>
-            <div className="text-center p-4 bg-green-50 rounded-lg">
-              <div className="text-2xl font-bold text-green-600">
-                {filteredCertifications.filter(cert => calculateProgress(cert) === 100).length}
-              </div>
-              <div className="text-sm text-green-700">Completed</div>
-            </div>
-            <div className="text-center p-4 bg-yellow-50 rounded-lg">
-              <div className="text-2xl font-bold text-yellow-600">
-                {filteredCertifications.filter(cert => calculateProgress(cert) === 0).length}
-              </div>
-              <div className="text-sm text-yellow-700">Ready to Start</div>
+            <div className="min-w-0">
+              <h3 className="truncate text-[15px] font-semibold text-ink">{c.name}</h3>
+              <p className="text-xs text-ink-muted">
+                {c.code} · {c.level.displayName ?? c.level.name}
+              </p>
             </div>
           </div>
+          {done ? (
+            <Badge tone="success" size="sm">
+              <CheckCircle2 /> Done
+            </Badge>
+          ) : c.progress > 0 ? (
+            <Badge tone="brand" size="sm">
+              In progress
+            </Badge>
+          ) : null}
         </div>
+        <p className="mt-3 line-clamp-2 text-sm text-ink-muted">{c.description}</p>
+
+        {hasLessons ? (
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-ink-muted tabular">
+                {c.lessonsDone}/{c.lessonsTotal} lessons
+              </span>
+              <span className="font-semibold text-ink tabular">{c.progress}%</span>
+            </div>
+            <Progress value={c.progress} size="sm" tone={done ? 'success' : 'brand'} className="mt-1.5" label={`${c.name} progress`} />
+          </div>
+        ) : (
+          <p className="mt-4 text-xs text-ink-muted">Lessons for this path are on the way.</p>
+        )}
+      </Link>
+
+      <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3">
+        <span className="flex items-center gap-3 text-xs text-ink-muted">
+          {hasLessons && (
+            <span className="flex items-center gap-1 tabular">
+              <Clock className="h-3 w-3" /> {done ? formatMinutes(c.minutesTotal) : `${formatMinutes(c.minutesLeft)} left`}
+            </span>
+          )}
+          <span className={cn('flex items-center gap-1', done || !hasLessons ? 'text-success' : '')}>
+            {done || !hasLessons ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+            Exam {done || !hasLessons ? 'unlocked' : 'locked'}
+          </span>
+        </span>
+        <Button asChild size="sm" variant={c.progress > 0 && !done ? 'primary' : 'secondary'}>
+          <Link href={href}>{!hasLessons ? 'View' : done ? 'Review' : c.progress > 0 ? 'Continue' : 'Start'}</Link>
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function FilterTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        'flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-sm font-medium transition-colors',
+        active ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
       )}
-    </div>
+    >
+      {children}
+    </button>
   );
 }

@@ -36,7 +36,18 @@ export async function GET(request: NextRequest) {
       orderBy: { order: 'asc' },
     });
 
-    return NextResponse.json(knowledgeChecks);
+    // Answers and explanations are only revealed for checks the learner has already attempted.
+    return NextResponse.json(
+      knowledgeChecks.map(({ correctAnswer, explanation, userAnswers, ...check }) => {
+        const answered = userAnswers.length > 0;
+        return {
+          ...check,
+          userAnswers: userAnswers.map((a) => ({ selectedAnswer: a.selectedAnswer, isCorrect: a.isCorrect })),
+          correctAnswer: answered ? correctAnswer : null,
+          explanation: answered ? explanation : null,
+        };
+      })
+    );
   } catch (error) {
     console.error('Error fetching knowledge checks:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -64,12 +75,13 @@ export async function POST(request: NextRequest) {
 
     const isCorrect = selectedAnswer === knowledgeCheck.correctAnswer;
 
-    // Only the first correct answer for a check earns XP (prevents re-submission farming)
+    // Only a correct FIRST attempt earns XP. Once the answer has been revealed,
+    // retries are for practice and cannot be farmed.
     const previousAnswer = await prisma.userKnowledgeCheckAnswer.findUnique({
       where: { userId_knowledgeCheckId: { userId: session.user.id, knowledgeCheckId } },
       select: { isCorrect: true },
     });
-    const firstCorrect = isCorrect && !previousAnswer?.isCorrect;
+    const firstCorrect = isCorrect && !previousAnswer;
 
     // Upsert user answer
     const userAnswer = await prisma.userKnowledgeCheckAnswer.upsert({
@@ -79,10 +91,8 @@ export async function POST(request: NextRequest) {
           knowledgeCheckId,
         },
       },
-      update: {
-        selectedAnswer,
-        isCorrect,
-      },
+      // Keep a correct record once earned; a later wrong retry should not erase mastery.
+      update: previousAnswer?.isCorrect ? {} : { selectedAnswer, isCorrect },
       create: {
         userId: session.user.id,
         knowledgeCheckId,

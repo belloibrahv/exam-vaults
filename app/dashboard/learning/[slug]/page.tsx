@@ -9,9 +9,10 @@ interface DashboardCertificationPageProps {
   params: {
     slug: string;
   };
+  searchParams: { tab?: string };
 }
 
-export default async function DashboardCertificationPage({ params }: DashboardCertificationPageProps) {
+export default async function DashboardCertificationPage({ params, searchParams }: DashboardCertificationPageProps) {
   const session = await getServerSession(authOptions);
   if (!session) {
     redirect('/auth/signin');
@@ -50,8 +51,9 @@ export default async function DashboardCertificationPage({ params }: DashboardCe
       examAttempts: {
         where: {
           userId: session.user.id,
+          completedAt: { not: null },
         },
-        orderBy: { startedAt: 'desc' },
+        orderBy: { completedAt: 'desc' },
         take: 5,
       },
     },
@@ -62,10 +64,8 @@ export default async function DashboardCertificationPage({ params }: DashboardCe
   }
 
   return (
-    <DashboardLayout user={session.user} currentPage={`${certification.name} - Learning`} fullWidth>
-      <div className="min-h-screen bg-gray-50">
-        <CertificationOverview certification={certification} userId={session.user.id} />
-      </div>
+    <DashboardLayout user={session.user} currentPage={`Learn · ${certification.name}`}>
+      <CertificationOverview certification={certification} initialTab={searchParams.tab} />
     </DashboardLayout>
   );
 }

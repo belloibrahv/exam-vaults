@@ -1,325 +1,217 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  StickyNote,
-  Plus,
-  Edit2,
-  Trash2,
-  Save,
-  X,
-  Palette,
-  Calendar,
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
+import { Check, Pencil, StickyNote, Trash2, X } from 'lucide-react';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
+import { EmptyState, Skeleton } from '@/components/ui/misc';
+import { cn } from '@/lib/utils';
 
 interface Note {
   id: string;
   content: string;
-  highlight?: string;
+  highlight?: string | null;
   color: string;
   createdAt: string;
-  updatedAt: string;
-  lesson: {
-    title: string;
-    slug: string;
-  };
 }
 
-interface NotesPanelProps {
+/** Note colours map to semantic tokens so they stay on-palette. */
+const COLORS: Record<string, { swatch: string; card: string; label: string }> = {
+  yellow: { swatch: 'bg-warning', card: 'border-l-warning bg-warning-soft', label: 'Key idea' },
+  blue: { swatch: 'bg-info', card: 'border-l-info bg-info-soft', label: 'Definition' },
+  green: { swatch: 'bg-success', card: 'border-l-success bg-success-soft', label: 'Got it' },
+  pink: { swatch: 'bg-brand', card: 'border-l-brand bg-brand-soft', label: 'Exam trap' },
+  purple: { swatch: 'bg-ink-secondary', card: 'border-l-ink-secondary bg-surface-muted', label: 'Question' },
+};
+
+export default function NotesPanel({
+  lessonId,
+  lessonTitle,
+  isOpen,
+  onClose,
+}: {
   lessonId: string;
   lessonTitle: string;
   isOpen: boolean;
   onClose: () => void;
-}
-
-export default function NotesPanel({ lessonId, lessonTitle, isOpen, onClose }: NotesPanelProps) {
+}) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
-  const [newNote, setNewNote] = useState('');
-  const [selectedColor, setSelectedColor] = useState('yellow');
-  const [editingNote, setEditingNote] = useState<string | null>(null);
-  const [editContent, setEditContent] = useState('');
-
-  const colors = [
-    { name: 'yellow', class: 'bg-yellow-100 border-yellow-300', text: 'text-yellow-800' },
-    { name: 'blue', class: 'bg-blue-100 border-blue-300', text: 'text-blue-800' },
-    { name: 'green', class: 'bg-green-100 border-green-300', text: 'text-green-800' },
-    { name: 'pink', class: 'bg-pink-100 border-pink-300', text: 'text-pink-800' },
-    { name: 'purple', class: 'bg-purple-100 border-purple-300', text: 'text-purple-800' },
-  ];
-
-  const getColorClasses = (color: string) => {
-    const colorConfig = colors.find(c => c.name === color) || colors[0];
-    return colorConfig;
-  };
-
-  const fetchNotes = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch(`/api/learning/notes?lessonId=${lessonId}`);
-      if (response.ok) {
-        const fetchedNotes = await response.json();
-        setNotes(fetchedNotes);
-      }
-    } catch (error) {
-      console.error('Error fetching notes:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const createNote = async () => {
-    if (!newNote.trim()) return;
-
-    try {
-      const response = await fetch('/api/learning/notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lessonId,
-          content: newNote,
-          color: selectedColor,
-        }),
-      });
-
-      if (response.ok) {
-        const note = await response.json();
-        setNotes(prev => [note, ...prev]);
-        setNewNote('');
-        setSelectedColor('yellow');
-      }
-    } catch (error) {
-      console.error('Error creating note:', error);
-    }
-  };
-
-  const updateNote = async (noteId: string) => {
-    if (!editContent.trim()) return;
-
-    try {
-      const response = await fetch(`/api/learning/notes?id=${noteId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          content: editContent,
-        }),
-      });
-
-      if (response.ok) {
-        const updatedNote = await response.json();
-        setNotes(prev => prev.map(note => note.id === noteId ? updatedNote : note));
-        setEditingNote(null);
-        setEditContent('');
-      }
-    } catch (error) {
-      console.error('Error updating note:', error);
-    }
-  };
-
-  const deleteNote = async (noteId: string) => {
-    if (!confirm('Are you sure you want to delete this note?')) return;
-
-    try {
-      const response = await fetch(`/api/learning/notes?id=${noteId}`, {
-        method: 'DELETE',
-      });
-
-      if (response.ok) {
-        setNotes(prev => prev.filter(note => note.id !== noteId));
-      }
-    } catch (error) {
-      console.error('Error deleting note:', error);
-    }
-  };
-
-  const startEditing = (note: Note) => {
-    setEditingNote(note.id);
-    setEditContent(note.content);
-  };
-
-  const cancelEditing = () => {
-    setEditingNote(null);
-    setEditContent('');
-  };
+  const [draft, setDraft] = useState('');
+  const [color, setColor] = useState('yellow');
+  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      fetchNotes();
-    }
+    if (!isOpen) return;
+    setLoading(true);
+    fetch(`/api/learning/notes?lessonId=${lessonId}`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then(setNotes)
+      .catch(() => setNotes([]))
+      .finally(() => setLoading(false));
   }, [isOpen, lessonId]);
 
-  if (!isOpen) return null;
+  const create = async () => {
+    if (!draft.trim()) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/learning/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lessonId, content: draft.trim(), color }),
+      });
+      if (res.ok) {
+        const note = await res.json();
+        setNotes((prev) => [note, ...prev]);
+        setDraft('');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const update = async (id: string) => {
+    if (!editText.trim()) return;
+    const res = await fetch(`/api/learning/notes?id=${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: editText.trim() }),
+    });
+    if (res.ok) {
+      const updated = await res.json();
+      setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...updated } : n)));
+      setEditingId(null);
+    }
+  };
+
+  const remove = async (id: string) => {
+    const res = await fetch(`/api/learning/notes?id=${id}`, { method: 'DELETE' });
+    if (res.ok) setNotes((prev) => prev.filter((n) => n.id !== id));
+    setConfirmDelete(null);
+  };
 
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4"
-        onClick={onClose}
-      >
-        <motion.div
-          initial={{ scale: 0.95, y: 20 }}
-          animate={{ scale: 1, y: 0 }}
-          exit={{ scale: 0.95, y: 20 }}
-          className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div className="p-6 border-b border-gray-200 bg-gradient-to-r from-yellow-50 to-orange-50">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <div className="p-2 bg-yellow-100 rounded-lg">
-                  <StickyNote className="w-6 h-6 text-yellow-600" />
-                </div>
-                <div>
-                  <h3 className="text-xl font-semibold text-gray-900">Lesson Notes</h3>
-                  <p className="text-sm text-gray-600">{lessonTitle}</p>
-                </div>
-              </div>
-              <button
-                onClick={onClose}
-                className="p-2 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100"
-              >
-                <X className="w-6 h-6" />
-              </button>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent title="Lesson notes" description={lessonTitle} size="lg">
+        <div className="border-b border-line bg-surface-muted/50 px-6 py-5">
+          <Textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create();
+            }}
+            placeholder="Write what you want to remember. Explain it in your own words."
+            rows={3}
+            aria-label="New note"
+          />
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Note type">
+              {Object.entries(COLORS).map(([key, c]) => (
+                <button
+                  key={key}
+                  role="radio"
+                  aria-checked={color === key}
+                  onClick={() => setColor(key)}
+                  className={cn(
+                    'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                    color === key ? 'border-ink bg-surface text-ink' : 'border-line text-ink-muted hover:text-ink'
+                  )}
+                >
+                  <span className={cn('h-2 w-2 rounded-full', c.swatch)} />
+                  {c.label}
+                </button>
+              ))}
             </div>
+            <Button size="sm" onClick={create} disabled={!draft.trim()} loading={saving}>
+              Save note
+            </Button>
           </div>
+        </div>
 
-          {/* New Note Form */}
-          <div className="p-6 border-b border-gray-200 bg-gray-50">
-            <div className="space-y-4">
-              <textarea
-                value={newNote}
-                onChange={(e) => setNewNote(e.target.value)}
-                placeholder="Write a note about this lesson..."
-                className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-yellow-500 focus:border-transparent resize-none"
-                rows={3}
-              />
-              
-              {/* Color Picker */}
-              <div className="flex items-center space-x-2">
-                <Palette className="w-4 h-4 text-gray-500" />
-                <div className="flex space-x-2">
-                  {colors.map((color) => (
-                    <button
-                      key={color.name}
-                      onClick={() => setSelectedColor(color.name)}
-                      className={`w-6 h-6 rounded-full border-2 ${color.class} ${
-                        selectedColor === color.name ? 'border-gray-400' : 'border-gray-200'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <button
-                onClick={createNote}
-                disabled={!newNote.trim()}
-                className="inline-flex items-center px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Plus className="w-4 h-4 mr-2" />
-                Add Note
-              </button>
+        <div className="px-6 py-5">
+          {loading ? (
+            <div className="space-y-3">
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-20 w-full" />
             </div>
-          </div>
-
-          {/* Notes List */}
-          <div className="p-6 max-h-96 overflow-y-auto">
-            {loading ? (
-              <div className="flex items-center justify-center py-8">
-                <div className="w-6 h-6 border-2 border-yellow-600 border-t-transparent rounded-full animate-spin" />
-              </div>
-            ) : notes.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
-                <StickyNote className="w-12 h-12 mx-auto mb-4 text-gray-300" />
-                <p>No notes yet</p>
-                <p className="text-sm">Add your first note to get started!</p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {notes.map((note) => {
-                  const colorConfig = getColorClasses(note.color);
-                  const isEditing = editingNote === note.id;
-
-                  return (
-                    <motion.div
-                      key={note.id}
-                      layout
-                      className={`p-4 rounded-lg border-l-4 ${colorConfig.class}`}
-                    >
-                      {isEditing ? (
-                        <div className="space-y-3">
-                          <textarea
-                            value={editContent}
-                            onChange={(e) => setEditContent(e.target.value)}
-                            className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-yellow-500 focus:border-transparent resize-none"
-                            rows={3}
-                          />
-                          <div className="flex space-x-2">
-                            <button
-                              onClick={() => updateNote(note.id)}
-                              className="inline-flex items-center px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700"
-                            >
-                              <Save className="w-3 h-3 mr-1" />
-                              Save
-                            </button>
-                            <button
-                              onClick={cancelEditing}
-                              className="inline-flex items-center px-3 py-1 bg-gray-600 text-white text-sm rounded hover:bg-gray-700"
-                            >
-                              <X className="w-3 h-3 mr-1" />
-                              Cancel
-                            </button>
-                          </div>
+          ) : notes.length === 0 ? (
+            <EmptyState
+              icon={<StickyNote />}
+              title="No notes for this lesson yet"
+              description="Writing a concept down in your own words is one of the fastest ways to make it stick."
+              className="py-8"
+            />
+          ) : (
+            <ul className="space-y-3">
+              {notes.map((note) => {
+                const c = COLORS[note.color] ?? COLORS.yellow;
+                const editing = editingId === note.id;
+                return (
+                  <li key={note.id} className={cn('rounded-lg border-l-[3px] px-4 py-3', c.card)}>
+                    {editing ? (
+                      <div className="space-y-2">
+                        <Textarea value={editText} onChange={(e) => setEditText(e.target.value)} rows={3} aria-label="Edit note" />
+                        <div className="flex gap-2">
+                          <Button size="sm" onClick={() => update(note.id)}>
+                            <Check /> Save
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                            <X /> Cancel
+                          </Button>
                         </div>
-                      ) : (
-                        <>
-                          <div className={`${colorConfig.text} mb-2`}>
-                            <p className="whitespace-pre-wrap">{note.content}</p>
-                          </div>
-                          
-                          {note.highlight && (
-                            <div className="mb-2 p-2 bg-white/50 rounded text-sm italic">
-                              &ldquo;{note.highlight}&rdquo;
-                            </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{note.content}</p>
+                        {note.highlight && <p className="mt-2 border-l-2 border-line-strong pl-2 text-xs italic text-ink-secondary">{note.highlight}</p>}
+                        <div className="mt-2 flex items-center justify-between text-2xs text-ink-muted">
+                          <span>
+                            {c.label} · {format(new Date(note.createdAt), 'MMM d, yyyy')}
+                          </span>
+                          {confirmDelete === note.id ? (
+                            <span className="flex items-center gap-2">
+                              Delete this note?
+                              <Button size="sm" variant="danger" className="h-6 px-2" onClick={() => remove(note.id)}>
+                                Delete
+                              </Button>
+                              <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => setConfirmDelete(null)}>
+                                Keep
+                              </Button>
+                            </span>
+                          ) : (
+                            <span className="flex gap-1">
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                aria-label="Edit note"
+                                onClick={() => {
+                                  setEditingId(note.id);
+                                  setEditText(note.content);
+                                }}
+                              >
+                                <Pencil />
+                              </Button>
+                              <Button size="icon-sm" variant="ghost" className="h-7 w-7 hover:text-danger" aria-label="Delete note" onClick={() => setConfirmDelete(note.id)}>
+                                <Trash2 />
+                              </Button>
+                            </span>
                           )}
-
-                          <div className="flex items-center justify-between text-xs text-gray-500">
-                            <div className="flex items-center space-x-1">
-                              <Calendar className="w-3 h-3" />
-                              <span>{format(new Date(note.createdAt), 'MMM dd, yyyy')}</span>
-                            </div>
-                            <div className="flex space-x-1">
-                              <button
-                                onClick={() => startEditing(note)}
-                                className="p-1 text-gray-400 hover:text-blue-600"
-                                title="Edit note"
-                              >
-                                <Edit2 className="w-3 h-3" />
-                              </button>
-                              <button
-                                onClick={() => deleteNote(note.id)}
-                                className="p-1 text-gray-400 hover:text-red-600"
-                                title="Delete note"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-                        </>
-                      )}
-                    </motion.div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </motion.div>
-      </motion.div>
-    </AnimatePresence>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
