@@ -72,11 +72,24 @@ function getGdlSubdomainTag(category: SeedQuestion['category']): string {
   }
 }
 
+/**
+ * Seed passwords come from the environment. The well-known demo passwords are
+ * only allowed outside production, so a deployed database never gets them.
+ */
+function seedPassword(envKey: string, devDefault: string): string {
+  const value = process.env[envKey];
+  if (value) return value;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`${envKey} must be set when seeding a production database.`);
+  }
+  return devDefault;
+}
+
 async function main() {
   console.log('🌱 Seeding database with users and GCDL questions...');
 
   // Create admin user
-  const adminPassword = await hash('admin123', 12);
+  const adminPassword = await hash(seedPassword('SEED_ADMIN_PASSWORD', 'admin123'), 12);
   const admin = await prisma.user.upsert({
     where: { email: 'admin@techvaults.com' },
     update: {},
@@ -90,7 +103,7 @@ async function main() {
   console.log('✅ Admin user created:', admin.email);
 
   // Create test admin user
-  const testAdminPassword = await hash('testadmin123', 12);
+  const testAdminPassword = await hash(seedPassword('SEED_TEST_ADMIN_PASSWORD', 'testadmin123'), 12);
   const testAdmin = await prisma.user.upsert({
     where: { email: 'testadmin@techvaults.com' },
     update: {},
@@ -104,7 +117,7 @@ async function main() {
   console.log('✅ Test admin user created:', testAdmin.email);
 
   // Create sample student
-  const studentPassword = await hash('student123', 12);
+  const studentPassword = await hash(seedPassword('SEED_STUDENT_PASSWORD', 'student123'), 12);
   const student = await prisma.user.upsert({
     where: { email: 'student@techvaults.com' },
     update: {},
@@ -1448,8 +1461,8 @@ Google Cloud operates the cleanest cloud in the industry, which directly support
   console.log('Target: 500+ questions');
   console.log('See HOW_TO_ADD_MORE_QUESTIONS.md for guidance on adding more');
   console.log('\n�📋 Login credentials:');
-  console.log('Admin: admin@techvaults.com / admin123');
-  console.log('Student: student@techvaults.com / student123');
+  console.log('Admin: admin@techvaults.com (password from SEED_ADMIN_PASSWORD, or admin123 in development)');
+  console.log('Student: student@techvaults.com (password from SEED_STUDENT_PASSWORD, or student123 in development)');
 }
 
 main()
